@@ -1,5 +1,7 @@
-import { ForbiddenException } from "@app/common/errors";
+import { ForbiddenError } from "@app/common/errors";
 import { createMiddleware } from "hono/factory";
+
+import { reportHttpError } from "../http-errors";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -20,7 +22,7 @@ export const csrf = ({ trustedOrigins }: { trustedOrigins: readonly string[] }) 
         : site === undefined || site === "none");
 
     if (!allowed) {
-      throw new ForbiddenException("Cross-site request blocked");
+      return reportHttpError(c, new ForbiddenError("Cross-site request blocked"));
     }
     await next();
   });

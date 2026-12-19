@@ -1,20 +1,19 @@
 import { env } from "@app/common/env";
-import { HTTP_STATUS, type PublicError, resolvePublicErrorCatalog } from "@app/common/errors";
+import { type PublicError } from "@app/common/errors";
 import { authenticate } from "@app/identity";
 import { listTodos } from "@app/todo";
 import { httpInstrumentationMiddleware } from "@hono/otel";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { HTTPException } from "hono/http-exception";
 import { timing } from "hono/timing";
 
+import { reportHttpError } from "./http-errors";
 import { csrf } from "./middlewares/csrf";
-import { appLogger } from "./middlewares/logger";
 import { requestContext } from "./middlewares/request-context";
 import { rpc } from "./middlewares/rpc";
 import { SERVICE_NAME, SERVICE_VERSION } from "./service-info";
 
-export type CreateAppOptions = {
+type CreateAppOptions = {
   /** Browser origins allowed to call the API with cookies (CORS + CSRF). Defaults to CORS_ORIGINS. */
   trustedOrigins?: readonly string[];
 };
@@ -50,17 +49,9 @@ export function createApp({ trustedOrigins = env.CORS_ORIGINS }: CreateAppOption
   app.use("*", authenticate());
   app.use("*", timing());
 
-  app.onError((error, c) => {
-    const catalog = resolvePublicErrorCatalog();
-    if (catalog.isKnown(error)) return c.json(catalog.project(error), HTTP_STATUS[error.kind]);
-    if (error instanceof HTTPException && error.status < 500) {
-      return c.json({ _tag: "HttpError", message: "Request failed" } satisfies PublicError, error.status);
-    }
-    appLogger.error({ err: error, method: c.req.method, path: c.req.path }, "request error");
-    return c.json({ _tag: "InternalError", message: "Internal server error" } satisfies PublicError, 500);
-  });
+  app.onError((error, c) => reportHttpError(c, error));
 
-  app.notFound((c) => c.json({ _tag: "NotFoundException", message: "Not found" } satisfies PublicError, 404));
+  app.notFound((c) => c.json({ _tag: "NotFoundError", message: "Not found" } satisfies PublicError, 404));
   app.get("/health", (c) => c.json({ status: "ok" }));
   // REST example, served by the todo context's HTTP port.
   app.get("/todos", (c) => listTodos(c));
@@ -68,5 +59,3 @@ export function createApp({ trustedOrigins = env.CORS_ORIGINS }: CreateAppOption
 
   return app;
 }
-
-export type App = ReturnType<typeof createApp>;

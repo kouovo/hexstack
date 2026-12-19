@@ -6,8 +6,8 @@ import { container } from "@app/common/di";
 import { DOMAIN_EVENT_OUTBOX } from "@app/common/events";
 import {
   identityContext,
-  type ISessionRepository,
-  type IUserRepository,
+  type SessionRepository,
+  type UserRepository,
   PASSWORD_HASHER,
   RATE_LIMITER,
   type RateLimiter,
@@ -15,8 +15,9 @@ import {
   USER_REPO,
 } from "@app/identity";
 import { type Password, PasswordHash, SessionEntity, type UserEntity, UserRole, RateLimiterUnavailableError } from "@app/identity";
-import { type ITodoRepository, TODO_REPO, todoContext } from "@app/todo";
+import { type TodoRepository, TODO_REPO, todoContext } from "@app/todo";
 import type { TodoEntity } from "@app/todo";
+import { Result } from "better-result";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { createApp } from "./app";
@@ -25,23 +26,24 @@ import { createApp } from "./app";
 const todos = new Map<string, TodoEntity>();
 const users = new Map<string, UserEntity>();
 const sessions = new Map<string, SessionEntity>();
-const consume = vi.fn<RateLimiter["consume"]>(async () => true);
-const todoRepo: ITodoRepository = {
+const consume = vi.fn<RateLimiter["consume"]>(async () => Result.ok(true));
+const todoRepo: TodoRepository = {
   insert: async (todo) => void todos.set(todo.id.value, todo),
   findOne: async (spec) => [...todos.values()].find((todo) => spec.isSatisfiedBy(todo)),
   find: async (spec) => [...todos.values()].filter((todo) => !spec || spec.isSatisfiedBy(todo)),
   updateIfStatus: async () => true,
   markCompletionNotified: async () => true,
 };
-const userRepo: IUserRepository = {
+const userRepo: UserRepository = {
   insert: async (user) => {
     users.set(user.id.value, user);
+    return Result.ok();
   },
   update: async (user) => void users.set(user.id.value, user),
   findOne: async (spec) => [...users.values()].find((user) => spec.isSatisfiedBy(user)),
   find: async (spec) => [...users.values()].filter((user) => !spec || spec.isSatisfiedBy(user)),
 };
-const sessionRepo: ISessionRepository = {
+const sessionRepo: SessionRepository = {
   findById: async (id) => sessions.get(id),
   insert: async (session) => void sessions.set(session.id.value, session),
   update: async (session) => void sessions.set(session.id.value, session),
@@ -58,7 +60,7 @@ beforeAll(() => {
   container.register(SESSION_REPO, { useValue: sessionRepo });
   container.register(PASSWORD_HASHER, {
     useValue: {
-      hash: async (password: Password) => PasswordHash.create(`$fake$${password.reveal()}`),
+      hash: async (password: Password) => PasswordHash.rehydrate(`$fake$${password.reveal()}`),
       verify: async (hash: PasswordHash, candidate: string) => hash.value === `$fake$${candidate}`,
     },
   });
@@ -77,7 +79,7 @@ beforeEach(() => {
   todos.clear();
   users.clear();
   sessions.clear();
-  consume.mockReset().mockResolvedValue(true);
+  consume.mockReset().mockResolvedValue(Result.ok(true));
 });
 
 const WEB_ORIGIN = "http://localhost:3000";
@@ -138,7 +140,7 @@ describe("todo use cases over HTTP", () => {
 
     expect((await app.request("/todos?status=nope", { headers: { cookie } })).status).toBe(400);
     expect((await app.request("/todos?limit=0", { headers: { cookie } })).status).toBe(400);
-    [...users.values()][0]!.changeRole(UserRole.create("viewer"));
+    [...users.values()][0]!.changeRole(UserRole.create("viewer").unwrap());
     expect((await app.request("/todos", { headers: { cookie } })).status).toBe(200);
   });
 
@@ -180,7 +182,7 @@ describe("cookie sessions", () => {
     expect(res.status).toBe(200);
     expect(cookieFrom(res)).not.toBe(first);
     expectNoSecrets(await res.json());
-    consume.mockResolvedValue(false);
+    consume.mockResolvedValue(Result.ok(false));
     expect((await post("/rpc/auth/signIn", ada)).status).toBe(429);
     expect((await post("/rpc/auth/signUp", { ...ada, email: "other@example.com" })).status).toBe(429);
   });
@@ -197,8 +199,8 @@ describe("cookie sessions", () => {
 
   test("a rate-limiter outage is 503 (was a 500 leaking the Redis error) and never issues a session", async () => {
     await signUp();
-    consume.mockRejectedValue(
-      new RateLimiterUnavailableError({ policy: "sign-in", cause: new Error("connect ECONNREFUSED 10.0.0.5:6379") }),
+    consume.mockResolvedValue(
+      Result.err(new RateLimiterUnavailableError({ policy: "sign-in", cause: new Error("connect ECONNREFUSED 10.0.0.5:6379") })),
     );
     const res = await post("/rpc/auth/signIn", ada);
     expect(res.status).toBe(503);
@@ -270,11 +272,11 @@ describe("cookie sessions", () => {
   test("a role change affects the very next request, without reissuing the session", async () => {
     const cookie = await signUp();
     expect((await app.request("/rpc/user/list", { headers: { cookie } })).status).toBe(403);
-    [...users.values()][0]!.changeRole(UserRole.create("admin"));
+    [...users.values()][0]!.changeRole(UserRole.create("admin").unwrap());
     const res = await app.request("/rpc/user/list", { headers: { cookie } });
     expect(res.status).toBe(200);
     expectNoSecrets(await res.json());
-    [...users.values()][0]!.changeRole(UserRole.create("viewer"));
+    [...users.values()][0]!.changeRole(UserRole.create("viewer").unwrap());
     expect((await post("/rpc/todo/create", { title: "nope" }, { cookie })).status).toBe(403);
   });
 });
@@ -285,7 +287,7 @@ describe("CSRF", () => {
     async (origin) => {
       const res = await post("/rpc/auth/signUp", ada, { origin });
       expect(res.status).toBe(403);
-      expect(await res.json()).toEqual({ _tag: "ForbiddenException", message: "Cross-site request blocked" });
+      expect(await res.json()).toEqual({ _tag: "ForbiddenError", message: "Cross-site request blocked" });
       expect(users.size).toBe(0);
     },
   );

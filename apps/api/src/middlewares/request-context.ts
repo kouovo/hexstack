@@ -4,7 +4,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 
-export const REQUEST_ID_HEADER = "x-request-id";
+const REQUEST_ID_HEADER = "x-request-id";
 
 /**
  * Socket address of the client. Behind a reverse proxy this is the proxy: derive it from the proxy's
@@ -18,6 +18,7 @@ function clientAddress(c: Context): string | undefined {
   }
 }
 
+/** Runs every request in a fresh AsyncLocalStorage scope; echoes `x-request-id` or generates one. */
 export const requestContext = () =>
   createMiddleware(async (c, next) => {
     const requestId = c.req.header(REQUEST_ID_HEADER) ?? generateId("req");

@@ -1,5 +1,6 @@
-import { createLogger, type ILogger } from "@app/common/logger";
+import { createLogger, type Logger } from "@app/common/logger";
 
 import pkg from "../../package.json";
 
-export const appLogger: ILogger = createLogger(pkg.name);
+/** Process-wide API logger tagged with the package name. */
+export const appLogger: Logger = createLogger(pkg.name);
