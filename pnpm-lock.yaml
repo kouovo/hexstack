@@ -71,6 +71,9 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: ^1.45.0
         version: 1.45.0
+      better-result:
+        specifier: ^3.0.1
+        version: 3.0.1
       hono:
         specifier: ^4.13.13
         version: 4.13.13
@@ -117,6 +120,9 @@ importers:
       '@app/todo':
         specifier: workspace:*
         version: link:../../packages/todo
+      better-result:
+        specifier: ^3.0.1
+        version: 3.0.1
       clipanion:
         specifier: 4.0.0-rc.4
         version: 4.0.0-rc.4(typanion@3.14.0)
@@ -225,6 +231,9 @@ importers:
       '@types/node':
         specifier: ^24.10.0
         version: 24.19.2
+      better-result:
+        specifier: ^3.0.1
+        version: 3.0.1
       vitest:
         specifier: ^4.1.12
         version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@24.19.2)(vite@8.3.4(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
@@ -255,6 +264,9 @@ importers:
       '@t3-oss/env-core':
         specifier: ^0.13.11
         version: 0.13.11(typescript@7.0.2)(zod@4.6.7)
+      better-result:
+        specifier: ^3.0.1
+        version: 3.0.1
       bullmq:
         specifier: ^5.16.0
         version: 5.81.5
@@ -337,6 +349,9 @@ importers:
       '@millstream/cqrs':
         specifier: ^0.5.0
         version: 0.5.0
+      better-result:
+        specifier: ^3.0.1
+        version: 3.0.1
       drizzle-orm:
         specifier: ^0.45.2
         version: 0.45.4(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(kysely@0.28.18)(postgres@3.4.9)
@@ -371,6 +386,9 @@ importers:
       '@millstream/cqrs':
         specifier: ^0.5.0
         version: 0.5.0
+      better-result:
+        specifier: ^3.0.1
+        version: 3.0.1
       drizzle-orm:
         specifier: ^0.45.2
         version: 0.45.4(@electric-sql/pglite@0.4.6)(@opentelemetry/api@1.10.0)(kysely@0.28.18)(postgres@3.4.9)
@@ -2286,6 +2304,9 @@ packages:
     resolution: {integrity: sha512-YeesxhUmR4h5y5V8KF8iBCqJb8YFrBJ++XBTeGcWIaQOYXGN19JM0FoiOjAhwuDoln8owMgXcWBmgHtYSkky2w==}
     engines: {node: '>=6.0.0'}
     hasBin: true
+
+  better-result@3.0.1:
+    resolution: {integrity: sha512-rnCeqEXkKPHmz5MO5ZroPRDyHe4YvlNPyy7qj8cVcWs/GnvSvC3086G74/220W+wWcIWlXgzvcjskFV0A4blUQ==}
 
   block-stream2@2.1.0:
     resolution: {integrity: sha512-suhjmLI57Ewpmq00qaygS8UgEq2ly2PCItenIyhMqVjo4t4pGzqMvfgJuX8iWTeSDdfSSqS6j38fL4ToNL7Pfg==}
@@ -4806,6 +4827,8 @@ snapshots:
   atomic-sleep@1.0.0: {}
 
   baseline-browser-mapping@2.11.29: {}
+
+  better-result@3.0.1: {}
 
   block-stream2@2.1.0:
     dependencies:
