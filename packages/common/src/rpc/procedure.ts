@@ -2,7 +2,7 @@ import { os } from "@orpc/server";
 import type { ResponseHeadersPluginContext } from "@orpc/server/plugins";
 
 import { authorize, type Permissions } from "../auth/authorization";
-import { handleRpcErrors } from "./errors";
+import { handleRpcErrors, reportRpcResult } from "./errors";
 
 export type RpcProcedureMeta = {
   type?: "query" | "mutation";
@@ -19,7 +19,7 @@ const rpc = os
   .use(({ next }) => handleRpcErrors(async () => next()))
   .use(({ next, procedure }) => {
     const meta = procedure["~orpc"].meta;
-    if (!meta.public) authorize(meta.permissions);
+    if (!meta.public) reportRpcResult(authorize(meta.permissions));
     return next();
   });
 

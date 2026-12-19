@@ -5,25 +5,18 @@ import { APPLICATION_TRANSACTION_PORT } from "@app/common/cqrs";
 import { FakeApplicationTransaction } from "@app/common/cqrs/testing";
 import { container } from "@app/common/di";
 import { DOMAIN_EVENT_OUTBOX } from "@app/common/events";
-import { identityContext, type IUserRepository, PASSWORD_HASHER, RATE_LIMITER, SESSION_REPO, statements, USER_REPO } from "@app/identity";
-import {
-  PasswordHash,
-  UserEmail,
-  UserEmailSpecification,
-  UserEntity,
-  UserPasswordHashSpecification,
-  UserRole,
-  UserRoleSpecification,
-} from "@app/identity";
-import { type ITodoRepository, TODO_REPO, todoContext } from "@app/todo";
+import { identityContext, type UserRepository, PASSWORD_HASHER, RATE_LIMITER, SESSION_REPO, statements, USER_REPO } from "@app/identity";
+import { PasswordHash, UserEmail, UserEntity, UserId, UserRole } from "@app/identity";
+import { type TodoRepository, TODO_REPO, todoContext } from "@app/todo";
 import type { TodoEntity } from "@app/todo";
 import { createRouterClient } from "@orpc/server";
+import { Result } from "better-result";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 
 import { appRouter as router } from "./router";
 
 const todos = new Map<string, TodoEntity>();
-const todoRepo: ITodoRepository = {
+const todoRepo: TodoRepository = {
   insert: async (todo) => void todos.set(todo.id.value, todo),
   findOne: async (spec) => [...todos.values()].find((todo) => spec.isSatisfiedBy(todo)),
   find: async (spec) => [...todos.values()].filter((todo) => !spec || spec.isSatisfiedBy(todo)),
@@ -32,21 +25,25 @@ const todoRepo: ITodoRepository = {
 };
 
 const users = new Map<string, UserEntity>();
-const userRepo: IUserRepository = {
+const userRepo: UserRepository = {
   findOne: async (spec) => [...users.values()].find((user) => spec.isSatisfiedBy(user)),
   find: async (spec) => [...users.values()].filter((user) => !spec || spec.isSatisfiedBy(user)),
   insert: async (user) => {
     users.set(user.id.value, user);
+    return Result.ok();
   },
   update: async (user) => void users.set(user.id.value, user),
 };
 
 function seedUser(role: string): RequestPrincipal {
-  const user = UserEntity.signUp(
-    new UserEmailSpecification(UserEmail.create(`${role}-${users.size}@example.com`))
-      .and(new UserPasswordHashSpecification(PasswordHash.rehydrate("$stub")))
-      .and(new UserRoleSpecification(UserRole.create(role))),
-  );
+  const user = UserEntity.rehydrate({
+    id: UserId.generate(),
+    email: UserEmail.create(`${role}-${users.size}@example.com`).unwrap(),
+    passwordHash: PasswordHash.rehydrate("$stub"),
+    role: UserRole.create(role).unwrap(),
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+  });
   users.set(user.id.value, user);
   return { userId: user.id.value, sessionId: `sess-${role}`, role };
 }
@@ -134,7 +131,7 @@ describe("RBAC via meta.permissions", () => {
   });
 });
 
-describe("todo status changes: thrown domain errors -> oRPC boundary", () => {
+describe("todo status changes: domain Err results -> oRPC boundary", () => {
   test("an illegal transition is a tagged 409 with user-safe wording", async () => {
     const member = clientAs(seedUser("member"));
     const todo = await member((c) => c.todo.create({ title: "twice" }));
