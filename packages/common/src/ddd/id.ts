@@ -1,17 +1,17 @@
 import { customAlphabet } from "nanoid";
 
-export const VALID_DATA_ATTR_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789-._:";
 const ENTITY_ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789_-";
+const ENTITY_ID_LAST_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
 /** 16 chars ≈ 38^16; birthday collision stays negligible past 10M records. 7 chars collided around 300k. */
 export const ENTITY_ID_SUFFIX_LENGTH = 16;
-const generateCustomId = customAlphabet(ENTITY_ID_CHARS, ENTITY_ID_SUFFIX_LENGTH);
+const generateSuffix = customAlphabet(ENTITY_ID_CHARS, ENTITY_ID_SUFFIX_LENGTH - 1);
+const generateLastChar = customAlphabet(ENTITY_ID_LAST_CHARS, 1);
 
+/**
+ * `<prefix><16-char suffix>` usable as a Kubernetes label value / DNS-ish name: the suffix ends with an
+ * alphanumeric character. The last character is drawn from the alphanumeric subset directly, so there is no
+ * rejection loop; the distribution is the same as filtering a full-alphabet suffix for a trailing alphanumeric.
+ */
 export function generateId(prefix: string): string {
-  let suffix = generateCustomId();
-  // Keep IDs usable as Kubernetes label values / DNS-ish names: they must end
-  // with an alphanumeric character. The suffix alphabet includes '-' and '_'.
-  while (!/[a-z0-9]$/.test(suffix)) {
-    suffix = generateCustomId();
-  }
-  return `${prefix}${suffix}`;
+  return `${prefix}${generateSuffix()}${generateLastChar()}`;
 }

@@ -1,3 +1,5 @@
+import { isTaggedError, type AnyTaggedError } from "better-result";
+
 /** Transport-neutral classification; `_tag` remains the concrete failure's identity. */
 export type ErrorKind =
   | "invalid-input"
@@ -12,20 +14,25 @@ export type ErrorKind =
   | "not-implemented"
   | "internal";
 
-/** Typed business/operational failure. Throw it; translate it only at process boundaries. */
-export abstract class DomainError<Tag extends string = string> extends Error {
-  abstract readonly _tag: Tag;
+/**
+ * Contract of an expected business/operational failure: a better-result TaggedError carrying the server-side
+ * handling category and retry policy. Return it inside a Result; translate it only at process boundaries.
+ */
+export type DomainError<Tag extends string = string> = AnyTaggedError & {
+  readonly _tag: Tag;
   /** Server-side handling category, not a public identifier or a retry policy. */
-  abstract readonly kind: ErrorKind;
-  /** Whether retrying a BullMQ job can help. Unknown exceptions retain BullMQ's normal retry policy. */
-  readonly retryable: boolean = false;
+  readonly kind: ErrorKind;
+  /** Whether retrying a BullMQ job can help. */
+  readonly retryable: boolean;
+};
 
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = new.target.name;
-  }
-
-  toJSON() {
-    return { _tag: this._tag, message: this.message };
-  }
+/** True for any TaggedError that also carries the {@link DomainError} fields. */
+export function isDomainError(value: unknown): value is DomainError {
+  return (
+    isTaggedError(value) &&
+    "kind" in value &&
+    typeof value.kind === "string" &&
+    "retryable" in value &&
+    typeof value.retryable === "boolean"
+  );
 }
