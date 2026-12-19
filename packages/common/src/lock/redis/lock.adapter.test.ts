@@ -1,3 +1,4 @@
+import { Result } from "better-result";
 import { expect, test } from "vitest";
 
 import { LockContentionError } from "../../errors/common.errors";
@@ -15,16 +16,16 @@ test("using serializes concurrent calls on the same resource", async () => {
     order.push("1-start");
     await sleep(20);
     order.push("1-end");
-    return "a";
+    return Result.ok("a");
   });
   const p2 = lock.using("r", 1000, async () => {
     order.push("2-start");
     await sleep(5);
     order.push("2-end");
-    return "b";
+    return Result.ok("b");
   });
 
-  await expect(Promise.all([p1, p2])).resolves.toEqual(["a", "b"]);
+  await expect(Promise.all([p1, p2])).resolves.toEqual([Result.ok("a"), Result.ok("b")]);
   expect(order).toEqual(["1-start", "1-end", "2-start", "2-end"]);
 });
 
@@ -36,11 +37,13 @@ test("different resources run concurrently", async () => {
     order.push("1-start");
     await sleep(20);
     order.push("1-end");
+    return Result.ok();
   });
   const p2 = lock.using("r2", 1000, async () => {
     order.push("2-start");
     await sleep(20);
     order.push("2-end");
+    return Result.ok();
   });
 
   await Promise.all([p1, p2]);
@@ -59,11 +62,23 @@ test("a failing holder still releases the lock to the next waiter", async () => 
   });
   const p2 = lock.using("r", 1000, async () => {
     held.push("2");
+    return Result.ok();
   });
 
   await expect(p1).rejects.toThrow("boom");
   await p2;
   expect(held).toEqual(["1", "2"]);
+});
+
+test("in-memory using returns Err(LockContentionError) after the wait budget", async () => {
+  const lock = new InMemoryLockAdapter({ waitTimeoutMs: 30 });
+  const lease = await lock.tryAcquire("r", 1000);
+
+  const contended = await lock.using("r", 1000, async () => Result.ok("never"));
+  expect(Result.isError(contended) && contended.error).toBeInstanceOf(LockContentionError);
+
+  await lease!.release();
+  await expect(lock.using("r", 1000, async () => Result.ok("now"))).resolves.toEqual(Result.ok("now"));
 });
 
 test("in-memory tryAcquire sees locks held by using and vice versa", async () => {
@@ -75,6 +90,7 @@ test("in-memory tryAcquire sees locks held by using and vice versa", async () =>
   const order: string[] = [];
   const waiting = lock.using("r", 1000, async () => {
     order.push("using");
+    return Result.ok();
   });
   await sleep(5);
   expect(order).toEqual([]);
@@ -138,6 +154,7 @@ test("redis using serializes holders and releases the key", async () => {
       order.push(`${id}-start`);
       await sleep(20);
       order.push(`${id}-end`);
+      return Result.ok();
     });
 
   await Promise.all([run("1"), run("2")]);
@@ -145,12 +162,13 @@ test("redis using serializes holders and releases the key", async () => {
   expect(fake.entries.size).toBe(0);
 });
 
-test("redis using throws LockContentionError after the wait budget", async () => {
+test("redis using returns Err(LockContentionError) after the wait budget", async () => {
   const fake = new FakeRedis();
   const lock = redisLock(fake, { waitTimeoutMs: 60, retryDelayMs: 10 });
   const holder = await lock.tryAcquire("r", 10_000);
 
-  await expect(lock.using("r", 1000, async () => "never")).rejects.toBeInstanceOf(LockContentionError);
+  const contended = await lock.using("r", 1000, async () => Result.ok("never"));
+  expect(Result.isError(contended) && contended.error).toBeInstanceOf(LockContentionError);
   await holder!.release();
 });
 
@@ -160,7 +178,7 @@ test("redis store errors propagate at once instead of being retried as contentio
   const lock = redisLock(fake, { waitTimeoutMs: 10_000 });
 
   const started = Date.now();
-  await expect(lock.using("r", 1000, async () => "never")).rejects.toThrow("Connection is closed.");
+  await expect(lock.using("r", 1000, async () => Result.ok("never"))).rejects.toThrow("Connection is closed.");
   await expect(lock.tryAcquire("r", 1000)).rejects.toThrow("Connection is closed.");
   expect(Date.now() - started).toBeLessThan(100);
 });
@@ -173,6 +191,7 @@ test("redis using auto-extends the lease while fn runs", async () => {
     await sleep(200);
     expect(signal.aborted).toBe(false);
     expect(fake.entries.has("r")).toBe(true);
+    return Result.ok();
   });
   expect(fake.entries.has("r")).toBe(false);
 });
@@ -186,6 +205,7 @@ test("redis using aborts the signal when the lease is taken over", async () => {
     await sleep(50);
     expect(signal.aborted).toBe(true);
     expect(() => assertLockHeld(signal, "r")).toThrow("Lock lease lost: r");
+    return Result.ok();
   });
   // Release is token-checked: the other holder keeps its lease.
   expect(fake.entries.get("r")?.value).toBe("someone-else");

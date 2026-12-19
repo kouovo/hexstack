@@ -1,24 +1,38 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
+import { Result } from "better-result";
+
+import { equalJitterMs, sleep } from "../../backoff";
 import { LockContentionError } from "../../errors/common.errors";
 import { createLogger } from "../../logger";
 import type { Redis } from "../../redis/client";
 import type { LockLease, LockPort, LockSignal } from "../lock.port";
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 const toError = (err: unknown): Error => (err instanceof Error ? err : new Error(String(err)));
 
-/** Equal jitter: half fixed, half random, so waiters that arrived together do not retry in lockstep. */
-const jittered = (ms: number) => ms / 2 + Math.random() * (ms / 2);
+/** Options for the in-process {@link InMemoryLockAdapter}. */
+export interface InMemoryLockOptions {
+  /** How long `using` waits for a held lock before `LockContentionError`. Default 2000 ms (matches the Redis adapter). */
+  waitTimeoutMs?: number;
+}
 
 /** FIFO per-resource mutex for one process (`CACHE_DRIVER=memory`, tests). The TTL is ignored: it never expires. */
 export class InMemoryLockAdapter implements LockPort {
+  private readonly waitTimeoutMs: number;
   /** Present = held; the value is the queue of `using` waiters. */
   private readonly held = new Map<string, Array<() => void>>();
 
-  async using<T>(resource: string, _ttlMs: number, fn: (signal: LockSignal) => Promise<T>): Promise<T> {
-    await this.acquire(resource);
+  constructor(options: InMemoryLockOptions = {}) {
+    this.waitTimeoutMs = options.waitTimeoutMs ?? 2_000;
+  }
+
+  async using<T, E>(
+    resource: string,
+    ttlMs: number,
+    fn: (signal: LockSignal) => Promise<Result<T, E>>,
+  ): Promise<Result<T, E | LockContentionError>> {
+    const acquired = await this.acquire(resource, ttlMs);
+    if (Result.isError(acquired)) return acquired;
     try {
       return await fn(new AbortController().signal as LockSignal);
     } finally {
@@ -39,15 +53,26 @@ export class InMemoryLockAdapter implements LockPort {
     };
   }
 
-  private acquire(resource: string): Promise<void> {
+  private acquire(resource: string, ttlMs: number): Promise<Result<void, LockContentionError>> {
+    const waiters = this.held.get(resource);
+    if (waiters === undefined) {
+      this.held.set(resource, []);
+      return Promise.resolve(Result.ok());
+    }
     return new Promise((resolve) => {
-      const waiters = this.held.get(resource);
-      if (waiters === undefined) {
-        this.held.set(resource, []);
-        resolve();
-      } else {
-        waiters.push(resolve);
-      }
+      let timer: NodeJS.Timeout | undefined;
+      const wake = () => {
+        clearTimeout(timer);
+        resolve(Result.ok());
+      };
+      timer = setTimeout(() => {
+        const queued = this.held.get(resource);
+        const index = queued?.indexOf(wake) ?? -1;
+        if (index >= 0) queued?.splice(index, 1);
+        resolve(Result.err(new LockContentionError(resource, ttlMs)));
+      }, this.waitTimeoutMs);
+      timer.unref();
+      waiters.push(wake);
     });
   }
 
@@ -62,31 +87,18 @@ export class InMemoryLockAdapter implements LockPort {
   }
 }
 
-/** A Lua script run by EVALSHA, falling back to EVAL once if Redis has not cached it yet (NOSCRIPT). */
-class LuaScript {
-  private readonly sha: string;
-
-  constructor(private readonly source: string) {
-    this.sha = createHash("sha1").update(source).digest("hex");
-  }
-
-  async run(redis: Redis, keys: string[], args: Array<string | number>): Promise<unknown> {
-    try {
-      return await redis.evalsha(this.sha, keys.length, ...keys, ...args);
-    } catch (err) {
-      if (err instanceof Error && err.message.startsWith("NOSCRIPT")) {
-        return redis.eval(this.source, keys.length, ...keys, ...args);
-      }
-      throw err;
-    }
-  }
-}
+/**
+ * Lua scripts are sent with EVAL (a few dozen bytes each): simple and free of the EVALSHA/NOSCRIPT fallback
+ * branch, which would have to recognize a Redis error code carried only as a message prefix.
+ */
+const runScript = (redis: Redis, source: string, key: string, ...args: Array<string | number>): Promise<unknown> =>
+  redis.eval(source, 1, key, ...args);
 
 /** Delete / extend only while the key still holds our token: never touch another holder's lease. */
-const RELEASE = new LuaScript(`if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) end
-return 0`);
-const EXTEND = new LuaScript(`if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("PEXPIRE", KEYS[1], ARGV[2]) end
-return 0`);
+const RELEASE_SCRIPT = `if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) end
+return 0`;
+const EXTEND_SCRIPT = `if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("PEXPIRE", KEYS[1], ARGV[2]) end
+return 0`;
 
 export interface RedisLockOptions {
   /** How long `using` waits for a held lock before `LockContentionError`. Default 2000 ms. */
@@ -119,14 +131,19 @@ export class RedisLockAdapter implements LockPort {
     this.maxRetryDelayMs = options.maxRetryDelayMs ?? 500;
   }
 
-  async using<T>(resource: string, ttlMs: number, fn: (signal: LockSignal) => Promise<T>): Promise<T> {
-    const token = await this.acquire(resource, ttlMs);
-    const lease = this.keepAlive(resource, token, ttlMs);
+  async using<T, E>(
+    resource: string,
+    ttlMs: number,
+    fn: (signal: LockSignal) => Promise<Result<T, E>>,
+  ): Promise<Result<T, E | LockContentionError>> {
+    const acquired = await this.acquire(resource, ttlMs);
+    if (Result.isError(acquired)) return acquired;
+    const lease = this.keepAlive(resource, acquired.value, ttlMs);
     try {
       return await fn(lease.signal);
     } finally {
       await lease.stop();
-      await this.release(resource, token);
+      await this.release(resource, acquired.value);
     }
   }
 
@@ -140,19 +157,19 @@ export class RedisLockAdapter implements LockPort {
     return (await this.redis.set(resource, token, "PX", ttlMs, "NX")) === "OK";
   }
 
-  private async acquire(resource: string, ttlMs: number): Promise<string> {
+  private async acquire(resource: string, ttlMs: number): Promise<Result<string, LockContentionError>> {
     const token = randomUUID();
     const deadline = Date.now() + this.waitTimeoutMs;
     let delay = this.retryDelayMs;
     for (let attempt = 1; ; attempt++) {
       // Store errors propagate from here: an outage is not contention and must not burn the wait budget.
-      if (await this.trySet(resource, token, ttlMs)) return token;
+      if (await this.trySet(resource, token, ttlMs)) return Result.ok(token);
       const remaining = deadline - Date.now();
       if (remaining <= 0) {
         this.logger.debug({ resource, attempts: attempt }, "lock not acquired");
-        throw new LockContentionError(resource, ttlMs);
+        return Result.err(new LockContentionError(resource, ttlMs));
       }
-      await sleep(Math.min(remaining, jittered(delay)));
+      await sleep(Math.min(remaining, equalJitterMs(delay, Math.random())));
       delay = Math.min(delay * 2, this.maxRetryDelayMs);
     }
   }
@@ -180,7 +197,7 @@ export class RedisLockAdapter implements LockPort {
     const tick = async () => {
       const sentAt = Date.now();
       try {
-        const extended = await EXTEND.run(this.redis, [resource], [token, ttlMs]);
+        const extended = await runScript(this.redis, EXTEND_SCRIPT, resource, token, ttlMs);
         if (extended !== 1) return lose(new Error(`Lock lease lost: ${resource}`));
         validUntil = sentAt + ttlMs;
       } catch (err) {
@@ -211,7 +228,7 @@ export class RedisLockAdapter implements LockPort {
 
   private async release(resource: string, token: string): Promise<void> {
     try {
-      await RELEASE.run(this.redis, [resource], [token]);
+      await runScript(this.redis, RELEASE_SCRIPT, resource, token);
     } catch (err) {
       this.logger.warn({ resource, errorType: toError(err).name }, "lock release failed; lease expires by TTL");
     }

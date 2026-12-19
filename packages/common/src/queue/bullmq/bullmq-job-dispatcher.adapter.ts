@@ -1,7 +1,7 @@
+import { Result } from "better-result";
 import { type ConnectionOptions, type JobsOptions, Queue, UnrecoverableError, Worker } from "bullmq";
 import { BullMQOtel } from "bullmq-otel";
 
-import { DomainError } from "../../ddd/domain-error";
 import { singleton } from "../../di";
 import { createLogger } from "../../logger";
 import type { RedisOptions } from "../../redis/client";
@@ -34,20 +34,20 @@ export class BullMQJobDispatcher implements JobDispatcher {
     const jobOptions: JobsOptions | undefined = opts
       ? {
           jobId: toBullmqJobId(opts.jobId),
-          delay: opts.delay,
+          delay: opts.delayMs,
           deduplication: opts.debounce
             ? {
                 id: opts.debounce.id,
-                ttl: opts.debounce.ttl,
+                ttl: opts.debounce.ttlMs,
                 extend: true,
                 replace: true,
               }
             : undefined,
           attempts: opts.attempts,
-          backoff: opts.backoffDelay
+          backoff: opts.backoffDelayMs
             ? {
                 type: "exponential",
-                delay: opts.backoffDelay,
+                delay: opts.backoffDelayMs,
               }
             : undefined,
           ...jobRetentionOptions,
@@ -64,10 +64,10 @@ export class BullMQJobDispatcher implements JobDispatcher {
     const worker = new Worker(
       name,
       async (job) => {
-        try {
-          await handler(job.data);
-        } catch (error) {
-          if (error instanceof DomainError && !error.retryable) {
+        const outcome = await handler(job.data);
+        if (Result.isError(outcome)) {
+          const error = outcome.error;
+          if (!error.retryable) {
             const failure = new UnrecoverableError(error.message);
             failure.cause = error;
             throw failure;

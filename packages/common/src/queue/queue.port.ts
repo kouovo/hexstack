@@ -1,6 +1,9 @@
+import type { Result } from "better-result";
+
+import type { DomainError } from "../ddd/domain-error";
 import { inject } from "../di";
 
-export type JobHandler = (payload: unknown) => Promise<void>;
+export type JobHandler = (payload: unknown) => Promise<Result<void, DomainError>>;
 
 export interface RegisterJobOptions {
   concurrency?: number;
@@ -8,13 +11,16 @@ export interface RegisterJobOptions {
 
 export interface EnqueueOptions {
   jobId?: string;
-  delay?: number;
+  /** Delay before the job becomes available, in milliseconds. */
+  delayMs?: number;
+  /** Debounce window: jobs with the same `id` are collapsed and the window extends on each enqueue. */
   debounce?: {
     id: string;
-    ttl: number;
+    ttlMs: number;
   };
   attempts?: number;
-  backoffDelay?: number;
+  /** Exponential backoff base delay, in milliseconds. */
+  backoffDelayMs?: number;
 }
 
 export interface JobDispatcher {
