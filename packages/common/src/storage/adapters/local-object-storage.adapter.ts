@@ -5,11 +5,11 @@ import { dirname, resolve } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { NotFoundException, NotImplementException } from "../../errors/common.errors";
+import { Result } from "better-result";
+
+import { InternalServerError, NotFoundError, NotImplementedError } from "../../errors/common.errors";
+import { isValidStorageBucket } from "../bucket-name";
 import {
-  assertObjectHeaders,
-  assertObjectKey,
-  assertSignedObjectUrlInput,
   type CreateSignedObjectUrlInput,
   type DeleteObjectInput,
   type GetObjectInput,
@@ -18,9 +18,13 @@ import {
   type ObjectStorageBody,
   type ObjectStoragePort,
   type PutObjectInput,
+  parseObjectHeaders,
+  parseObjectKey,
+  parseSignedObjectUrlInput,
   type SignedObjectUrl,
   type StoredObject,
 } from "../object-storage.port";
+import type { ObjectStorageError } from "../storage.errors";
 import { StorageBucketInvalidError } from "./storage-configuration.errors";
 
 export type LocalObjectStorageOptions = { bucket?: string; rootDir?: string };
@@ -33,35 +37,39 @@ export class LocalObjectStorageAdapter implements ObjectStoragePort {
 
   constructor(options: LocalObjectStorageOptions = {}) {
     this.bucket = options.bucket ?? "app";
-    if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(this.bucket)) throw new StorageBucketInvalidError(this.bucket);
+    if (!isValidStorageBucket(this.bucket)) throw new StorageBucketInvalidError(this.bucket);
     this.rootDir = resolve(options.rootDir ?? ".app-storage", this.bucket);
   }
 
+  /** Callers validate the key once; this maps an already-validated key to opaque flat file names. */
   private paths(key: string) {
-    assertObjectKey(key);
     // Opaque flat names: object 'a' and 'a/b' can coexist, and key segments never become filesystem paths.
     const id = createHash("sha256").update(key).digest("hex");
     return { data: resolve(this.rootDir, "objects", id), metadata: resolve(this.rootDir, "metadata", `${id}.json`) };
   }
 
-  async createSignedObjectUrl(input: CreateSignedObjectUrlInput): Promise<SignedObjectUrl> {
-    assertSignedObjectUrlInput(input);
-    throw new NotImplementException("Signed object URLs require the minio driver; local storage is not an HTTP server");
+  async createSignedObjectUrl(input: CreateSignedObjectUrlInput): Promise<Result<SignedObjectUrl, ObjectStorageError>> {
+    const validated = parseSignedObjectUrlInput(input);
+    if (Result.isError(validated)) return Result.err(validated.error);
+    return Result.err(new NotImplementedError("Signed object URLs require the minio driver; local storage is not an HTTP server"));
   }
 
-  async putObject(input: PutObjectInput): Promise<StoredObject> {
-    assertObjectHeaders(input);
-    const paths = this.paths(input.key);
-    await mkdir(dirname(paths.data), { recursive: true, mode: 0o700 });
-    await mkdir(dirname(paths.metadata), { recursive: true, mode: 0o700 });
+  async putObject(input: PutObjectInput): Promise<Result<StoredObject, ObjectStorageError>> {
+    const key = parseObjectKey(input.key);
+    if (Result.isError(key)) return Result.err(key.error);
+    const headers = parseObjectHeaders(input);
+    if (Result.isError(headers)) return Result.err(headers.error);
+    const paths = this.paths(key.value);
     const suffix = `.tmp-${randomUUID()}`;
     const temporaryData = paths.data + suffix;
     const temporaryMetadata = paths.metadata + suffix;
     try {
-      let size = 0;
+      await mkdir(dirname(paths.data), { recursive: true, mode: 0o700 });
+      await mkdir(dirname(paths.metadata), { recursive: true, mode: 0o700 });
+      let sizeBytes = 0;
       const counter = new Transform({
         transform(chunk: Buffer, _encoding, done) {
-          size += chunk.byteLength;
+          sizeBytes += chunk.byteLength;
           done(null, chunk);
         },
       });
@@ -72,14 +80,49 @@ export class LocalObjectStorageAdapter implements ObjectStoragePort {
       // A failed input stream never truncates the existing object. Use S3 for durable/shared storage.
       await rename(temporaryData, paths.data);
       await rename(temporaryMetadata, paths.metadata);
-      return { bucket: this.bucket, key: input.key, ...metadata, size };
+      return Result.ok({ bucket: this.bucket, key: key.value, ...metadata, sizeBytes });
+    } catch (error) {
+      return Result.err(new InternalServerError("Failed to put object", error));
     } finally {
       await Promise.all([temporaryData, temporaryMetadata].map((path) => rm(path, { force: true })));
     }
   }
 
-  async headObject(input: GetObjectInput): Promise<ObjectMetadata> {
-    const paths = this.paths(input.key);
+  async headObject(input: GetObjectInput): Promise<Result<ObjectMetadata, ObjectStorageError>> {
+    const key = parseObjectKey(input.key);
+    if (Result.isError(key)) return Result.err(key.error);
+    return this.readMetadata(key.value);
+  }
+
+  async getObject(input: GetObjectInput): Promise<Result<GetObjectResp, ObjectStorageError>> {
+    const key = parseObjectKey(input.key);
+    if (Result.isError(key)) return Result.err(key.error);
+    const metadata = await this.readMetadata(key.value);
+    if (Result.isError(metadata)) return Result.err(metadata.error);
+    try {
+      const stream = createReadStream(this.paths(key.value).data);
+      // Cancellation of the web stream destroys its Node stream too.
+      return Result.ok({ ...metadata.value, body: Readable.toWeb(stream) as ReadableStream<Uint8Array> });
+    } catch (error) {
+      return Result.err(new InternalServerError("Failed to get object", error));
+    }
+  }
+
+  async deleteObject(input: DeleteObjectInput): Promise<Result<void, ObjectStorageError>> {
+    const key = parseObjectKey(input.key);
+    if (Result.isError(key)) return Result.err(key.error);
+    const paths = this.paths(key.value);
+    try {
+      await Promise.all([paths.data, paths.metadata].map((path) => rm(path, { force: true })));
+      return Result.ok();
+    } catch (error) {
+      return Result.err(new InternalServerError("Failed to delete object", error));
+    }
+  }
+
+  /** Reads the data file's stat and its optional metadata sidecar; the key must already be validated. */
+  private async readMetadata(key: string): Promise<Result<ObjectMetadata, ObjectStorageError>> {
+    const paths = this.paths(key);
     try {
       const info = await stat(paths.data);
       let sidecar: Sidecar = {};
@@ -88,23 +131,11 @@ export class LocalObjectStorageAdapter implements ObjectStoragePort {
       } catch (error) {
         if (!isMissing(error)) throw error;
       }
-      return { bucket: this.bucket, key: input.key, ...sidecar, size: info.size, lastModified: info.mtime };
+      return Result.ok({ bucket: this.bucket, key, ...sidecar, sizeBytes: info.size, lastModified: info.mtime });
     } catch (error) {
-      if (isMissing(error)) throw new NotFoundException("Object not found");
-      throw error;
+      if (isMissing(error)) return Result.err(new NotFoundError("Object not found"));
+      return Result.err(new InternalServerError("Failed to read object metadata", error));
     }
-  }
-
-  async getObject(input: GetObjectInput): Promise<GetObjectResp> {
-    const metadata = await this.headObject(input);
-    const stream = createReadStream(this.paths(input.key).data);
-    // Cancellation of the web stream destroys its Node stream too.
-    return { ...metadata, body: Readable.toWeb(stream) as ReadableStream<Uint8Array> };
-  }
-
-  async deleteObject(input: DeleteObjectInput): Promise<void> {
-    const paths = this.paths(input.key);
-    await Promise.all([paths.data, paths.metadata].map((path) => rm(path, { force: true })));
   }
 }
 

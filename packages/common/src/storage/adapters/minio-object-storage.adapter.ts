@@ -1,12 +1,11 @@
 import { Readable } from "node:stream";
 
+import { Result } from "better-result";
 import { Client } from "minio";
 
-import { InternalServerErrorException, NotFoundException } from "../../errors/common.errors";
+import { InternalServerError, NotFoundError } from "../../errors/common.errors";
+import { isValidStorageBucket } from "../bucket-name";
 import {
-  assertObjectHeaders,
-  assertObjectKey,
-  assertSignedObjectUrlInput,
   type CreateSignedObjectUrlInput,
   type DeleteObjectInput,
   type GetObjectInput,
@@ -16,10 +15,14 @@ import {
   type ObjectStorageMetadata,
   type ObjectStoragePort,
   type PutObjectInput,
+  parseObjectHeaders,
+  parseObjectKey,
+  parseSignedObjectUrlInput,
   type SignedObjectUrl,
   type StoredObject,
 } from "../object-storage.port";
-import { StorageEndpointInvalidError, StorageTlsMismatchError } from "./storage-configuration.errors";
+import type { ObjectStorageError } from "../storage.errors";
+import { StorageBucketInvalidError, StorageEndpointInvalidError, StorageTlsMismatchError } from "./storage-configuration.errors";
 
 export type MinioObjectStorageOptions = {
   accessKey: string;
@@ -39,6 +42,7 @@ export class MinioObjectStorageAdapter implements ObjectStoragePort {
 
   constructor(options: MinioObjectStorageOptions, client?: StorageClient) {
     this.bucket = options.bucket;
+    if (!isValidStorageBucket(this.bucket)) throw new StorageBucketInvalidError(this.bucket);
     let url: URL;
     try {
       url = new URL(options.endPoint.includes("://") ? options.endPoint : `${options.useSSL ? "https" : "http"}://${options.endPoint}`);
@@ -63,8 +67,9 @@ export class MinioObjectStorageAdapter implements ObjectStoragePort {
       });
   }
 
-  async createSignedObjectUrl(input: CreateSignedObjectUrlInput): Promise<SignedObjectUrl> {
-    assertSignedObjectUrlInput(input);
+  async createSignedObjectUrl(input: CreateSignedObjectUrlInput): Promise<Result<SignedObjectUrl, ObjectStorageError>> {
+    const validated = parseSignedObjectUrlInput(input);
+    if (Result.isError(validated)) return Result.err(validated.error);
     try {
       const url =
         input.method === "GET"
@@ -73,87 +78,107 @@ export class MinioObjectStorageAdapter implements ObjectStoragePort {
             })
           : await this.client.presignedPutObject(this.bucket, input.key, input.expiresInSeconds);
       // These are bearer URLs. PUT signing does not enforce contentType, size or one-time use.
-      return { method: input.method, url, expiresAt: new Date(Date.now() + input.expiresInSeconds * 1000) };
+      return Result.ok({ method: input.method, url, expiresAt: new Date(Date.now() + input.expiresInSeconds * 1000) });
     } catch (error) {
-      throw failure("Failed to sign object URL", error);
+      return Result.err(failure("Failed to sign object URL", error));
     }
   }
 
-  async putObject(input: PutObjectInput): Promise<StoredObject> {
-    assertObjectKey(input.key);
-    assertObjectHeaders(input);
+  async putObject(input: PutObjectInput): Promise<Result<StoredObject, ObjectStorageError>> {
+    const key = parseObjectKey(input.key);
+    if (Result.isError(key)) return Result.err(key.error);
+    const headersResult = parseObjectHeaders(input);
+    if (Result.isError(headersResult)) return Result.err(headersResult.error);
     try {
-      const { body, size } = toPutBody(input.body);
+      const { body, sizeBytes } = toPutBody(input.body);
       const headers = {
-        ...Object.fromEntries(Object.entries(input.metadata ?? {}).map(([key, value]) => [`X-Amz-Meta-${key}`, value])),
+        ...Object.fromEntries(Object.entries(input.metadata ?? {}).map(([name, value]) => [`X-Amz-Meta-${name}`, value])),
         ...(input.contentType ? { "Content-Type": input.contentType } : {}),
       };
-      const result = await this.client.putObject(this.bucket, input.key, body, size, headers);
-      return { key: input.key, bucket: this.bucket, contentType: input.contentType, metadata: input.metadata, etag: result.etag, size };
+      const result = await this.client.putObject(this.bucket, key.value, body, sizeBytes, headers);
+      return Result.ok({
+        key: key.value,
+        bucket: this.bucket,
+        contentType: input.contentType,
+        metadata: input.metadata,
+        etag: result.etag,
+        sizeBytes,
+      });
     } catch (error) {
-      throw failure("Failed to put object", error);
+      return Result.err(failure("Failed to put object", error));
     }
   }
 
-  async headObject(input: GetObjectInput): Promise<ObjectMetadata> {
-    assertObjectKey(input.key);
+  async headObject(input: GetObjectInput): Promise<Result<ObjectMetadata, ObjectStorageError>> {
+    const key = parseObjectKey(input.key);
+    if (Result.isError(key)) return Result.err(key.error);
+    return this.statObject(key.value);
+  }
+
+  async getObject(input: GetObjectInput): Promise<Result<GetObjectResp, ObjectStorageError>> {
+    const key = parseObjectKey(input.key);
+    if (Result.isError(key)) return Result.err(key.error);
+    const metadata = await this.statObject(key.value);
+    if (Result.isError(metadata)) return Result.err(metadata.error);
     try {
-      const info = await this.client.statObject(this.bucket, input.key);
-      const headers = Object.fromEntries(Object.entries(info.metaData).map(([key, value]) => [key.toLowerCase(), String(value)]));
+      const stream = await this.client.getObject(this.bucket, key.value);
+      return Result.ok({ ...metadata.value, body: Readable.toWeb(stream) as ReadableStream<Uint8Array> });
+    } catch (error) {
+      if (isMissing(error)) return Result.err(new NotFoundError("Object not found"));
+      return Result.err(failure("Failed to get object", error));
+    }
+  }
+
+  async deleteObject(input: DeleteObjectInput): Promise<Result<void, ObjectStorageError>> {
+    const key = parseObjectKey(input.key);
+    if (Result.isError(key)) return Result.err(key.error);
+    try {
+      await this.client.removeObject(this.bucket, key.value);
+      return Result.ok();
+    } catch (error) {
+      return Result.err(failure("Failed to delete object", error));
+    }
+  }
+
+  /** Reads object metadata; the key must already be validated. */
+  private async statObject(key: string): Promise<Result<ObjectMetadata, ObjectStorageError>> {
+    try {
+      const info = await this.client.statObject(this.bucket, key);
+      const headers = Object.fromEntries(Object.entries(info.metaData).map(([name, value]) => [name.toLowerCase(), String(value)]));
       const metadata: ObjectStorageMetadata = {};
-      for (const [key, value] of Object.entries(headers)) {
-        if (key.startsWith("x-amz-meta-")) metadata[key.slice(11)] = value;
+      for (const [name, value] of Object.entries(headers)) {
+        if (name.startsWith("x-amz-meta-")) metadata[name.slice(11)] = value;
         else if (
-          key !== "content-type" &&
-          key !== "cache-control" &&
-          key !== "content-disposition" &&
-          key !== "content-encoding" &&
-          key !== "content-language" &&
-          key !== "expires"
+          name !== "content-type" &&
+          name !== "cache-control" &&
+          name !== "content-disposition" &&
+          name !== "content-encoding" &&
+          name !== "content-language" &&
+          name !== "expires"
         )
-          metadata[key] = value;
+          metadata[name] = value;
       }
-      return {
-        key: input.key,
+      return Result.ok({
+        key,
         bucket: this.bucket,
         contentType: headers["content-type"],
         metadata,
         etag: info.etag,
-        size: info.size,
+        sizeBytes: info.size,
         lastModified: info.lastModified,
-      };
+      });
     } catch (error) {
-      if (isMissing(error)) throw new NotFoundException("Object not found");
-      throw failure("Failed to read object metadata", error);
-    }
-  }
-
-  async getObject(input: GetObjectInput): Promise<GetObjectResp> {
-    const metadata = await this.headObject(input);
-    try {
-      const stream = await this.client.getObject(this.bucket, input.key);
-      return { ...metadata, body: Readable.toWeb(stream) as ReadableStream<Uint8Array> };
-    } catch (error) {
-      if (isMissing(error)) throw new NotFoundException("Object not found");
-      throw failure("Failed to get object", error);
-    }
-  }
-
-  async deleteObject(input: DeleteObjectInput): Promise<void> {
-    assertObjectKey(input.key);
-    try {
-      await this.client.removeObject(this.bucket, input.key);
-    } catch (error) {
-      throw failure("Failed to delete object", error);
+      if (isMissing(error)) return Result.err(new NotFoundError("Object not found"));
+      return Result.err(failure("Failed to read object metadata", error));
     }
   }
 }
 
-function toPutBody(body: ObjectStorageBody): { body: Buffer | string | Readable; size?: number } {
-  if (typeof body === "string") return { body, size: Buffer.byteLength(body) };
-  if (body instanceof Uint8Array) return { body: Buffer.from(body), size: body.byteLength };
-  if (body instanceof ArrayBuffer) return { body: Buffer.from(body), size: body.byteLength };
-  if (body instanceof Blob) return { body: Readable.fromWeb(body.stream()), size: body.size };
+function toPutBody(body: ObjectStorageBody): { body: Buffer | string | Readable; sizeBytes?: number } {
+  if (typeof body === "string") return { body, sizeBytes: Buffer.byteLength(body) };
+  if (body instanceof Uint8Array) return { body: Buffer.from(body), sizeBytes: body.byteLength };
+  if (body instanceof ArrayBuffer) return { body: Buffer.from(body), sizeBytes: body.byteLength };
+  if (body instanceof Blob) return { body: Readable.fromWeb(body.stream()), sizeBytes: body.size };
   return { body: Readable.fromWeb(body) };
 }
 
@@ -161,7 +186,7 @@ function isMissing(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && (error.code === "NoSuchKey" || error.code === "NotFound");
 }
 
-function failure(message: string, cause: unknown): InternalServerErrorException {
+function failure(message: string, cause: unknown): InternalServerError {
   // Do not expose backend addresses, credentials or raw provider messages to callers.
-  return new InternalServerErrorException(message, cause instanceof Error ? cause : undefined);
+  return new InternalServerError(message, cause instanceof Error ? cause : undefined);
 }

@@ -1,32 +1,41 @@
-import { DomainError } from "../../ddd/domain-error";
+import { TaggedError } from "better-result";
 
 /** Startup/configuration faults, excluded from the public error catalog. */
-export class StorageBucketInvalidError extends DomainError<"StorageBucketInvalidError"> {
-  readonly _tag = "StorageBucketInvalidError";
+export class StorageBucketInvalidError extends TaggedError("StorageBucketInvalidError")<{
+  bucket: string;
+  message: string;
+}> {
   readonly kind = "internal";
-  constructor(readonly bucket: string) {
-    super("Storage bucket is invalid");
+  readonly retryable = false;
+  constructor(bucket: string) {
+    super({ bucket, message: "Storage bucket is invalid" });
   }
 }
 
-export class StorageEndpointInvalidError extends DomainError<"StorageEndpointInvalidError"> {
-  readonly _tag = "StorageEndpointInvalidError";
+export class StorageEndpointInvalidError extends TaggedError("StorageEndpointInvalidError")<{
+  reason: "invalid-url" | "invalid-origin";
+  message: string;
+  cause?: unknown;
+}> {
   readonly kind = "internal";
-  constructor(
-    readonly reason: "invalid-url" | "invalid-origin",
-    options?: ErrorOptions,
-  ) {
-    super("Storage endpoint must be an HTTP(S) origin without credentials or a path", options);
+  readonly retryable = false;
+  constructor(reason: "invalid-url" | "invalid-origin", options?: { cause?: unknown }) {
+    super({
+      reason,
+      message: "Storage endpoint must be an HTTP(S) origin without credentials or a path",
+      cause: options?.cause,
+    });
   }
 }
 
-export class StorageTlsMismatchError extends DomainError<"StorageTlsMismatchError"> {
-  readonly _tag = "StorageTlsMismatchError";
+export class StorageTlsMismatchError extends TaggedError("StorageTlsMismatchError")<{
+  useSSL: boolean;
+  protocol: string;
+  message: string;
+}> {
   readonly kind = "internal";
-  constructor(
-    readonly useSSL: boolean,
-    readonly protocol: string,
-  ) {
-    super("STORAGE_MINIO_USE_SSL must match the storage endpoint scheme");
+  readonly retryable = false;
+  constructor(useSSL: boolean, protocol: string) {
+    super({ useSSL, protocol, message: "STORAGE_MINIO_USE_SSL must match the storage endpoint scheme" });
   }
 }
