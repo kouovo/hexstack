@@ -4,7 +4,7 @@ import { addForwarder } from "@millstream/forwarder";
 import { otelMiddleware } from "@millstream/otel";
 import { PgQueueSubscriber } from "@millstream/pg";
 
-import type { ISqlQueryBuilder } from "../../db/kysely";
+import type { SqlQueryBuilder } from "../../db/kysely";
 import { createMillstreamDriver, OUTBOX_TOPIC } from "../../db/millstream";
 import { env } from "../../env";
 import { createLogger, toFieldsLogger } from "../../logger";
@@ -23,13 +23,14 @@ export class MillstreamDomainEventPipeline implements DomainEventPipeline {
   private running?: Promise<void>;
 
   constructor(
-    private readonly db: ISqlQueryBuilder,
+    private readonly db: SqlQueryBuilder,
     private readonly routes: readonly EventSubscription[],
     private readonly dispatcher: JobDispatcher,
   ) {}
 
+  /** Starts the relay once; a startup failure rejects here instead of being logged and swallowed. */
   async start(): Promise<void> {
-    if (this.router) return this.router.running;
+    if (this.router && this.running) return this.awaitStarted(this.router, this.running);
     const log = toFieldsLogger(this.logger);
     const jobsOf = groupByEvent(this.routes);
     const outbox = new PgQueueSubscriber(createMillstreamDriver(this.db), {
@@ -62,7 +63,7 @@ export class MillstreamDomainEventPipeline implements DomainEventPipeline {
                 this.dispatcher.enqueue(job, data, {
                   jobId: `${job}__${msg.uuid}`,
                   attempts: env.DOMAIN_EVENT_JOB_ATTEMPTS,
-                  backoffDelay: env.DOMAIN_EVENT_JOB_BACKOFF_MS,
+                  backoffDelayMs: env.DOMAIN_EVENT_JOB_BACKOFF_MS,
                 }),
               );
             }),
@@ -75,8 +76,9 @@ export class MillstreamDomainEventPipeline implements DomainEventPipeline {
     });
 
     this.router = router;
-    this.running = router.run().catch((error: unknown) => this.logger.error({ err: error }, "outbox relay stopped"));
-    await router.running;
+    // `run()` resolves only when the router stops; `router.running` resolves once every handler subscribed.
+    this.running = router.run();
+    await this.awaitStarted(router, this.running);
     this.logger.info({ routes: this.routes.length }, "outbox relay started");
   }
 
@@ -84,6 +86,11 @@ export class MillstreamDomainEventPipeline implements DomainEventPipeline {
     if (!this.router) return;
     await this.router.close();
     await this.running;
+  }
+
+  /** Waits for handlers to subscribe, but surfaces a startup rejection from `running` immediately. */
+  private async awaitStarted(router: Router, running: Promise<void>): Promise<void> {
+    await Promise.race([router.running, running]);
   }
 }
 

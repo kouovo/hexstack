@@ -1,3 +1,5 @@
+import type { Result } from "better-result";
+
 import { inject } from "../di";
 
 export type ApplicationTransactionOptions = {
@@ -19,8 +21,8 @@ export interface TransactionHooks {
 }
 
 export interface ApplicationTransactionPort {
-  /** A nested `run` joins the outer transaction (no savepoint); its options are ignored. */
-  run<T>(callback: () => Promise<T>, options?: ApplicationTransactionOptions): Promise<T>;
+  /** A nested `run` joins the outer transaction (no savepoint); its options are ignored. Err rolls back; throw rolls back and propagates. */
+  run<T, E>(callback: () => Promise<Result<T, E>>, options?: ApplicationTransactionOptions): Promise<Result<T, E>>;
   /** Hooks of the active transaction; undefined outside one. */
   current(): TransactionHooks | undefined;
 }

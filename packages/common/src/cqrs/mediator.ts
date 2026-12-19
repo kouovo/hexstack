@@ -18,7 +18,7 @@ export const MEDIATOR = Symbol.for("MEDIATOR");
 export const injectMediator = () => inject(MEDIATOR);
 
 /** Receives the schema-validated payload. */
-export interface IRequestHandler<D extends AnyRequestDefinition> {
+export interface RequestHandler<D extends AnyRequestDefinition> {
   execute(input: RequestPayload<D>): Promise<RequestResult<D>>;
 }
 
@@ -27,7 +27,7 @@ export function bindHandler<D extends AnyRequestDefinition>(
   mediator: Mediator,
   container: DependencyContainer,
   definition: D,
-  handler: InjectionToken<IRequestHandler<D>>,
+  handler: InjectionToken<RequestHandler<D>>,
 ): Mediator {
   const instance = container.resolve(handler);
   return mediator.handle(definition, (input) => instance.execute(input));

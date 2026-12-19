@@ -3,13 +3,13 @@ import type { SqlDriver } from "@millstream/pg";
 import { fromKysely, kyselyTx } from "@millstream/pg/kysely";
 import type { Kysely } from "kysely";
 
-import type { ITransactionManager } from "./transaction";
+import type { TransactionManager } from "./transaction";
 
 /** Table `millstream_queue_outbox` (migration 0003). */
 export const OUTBOX_TOPIC = "outbox";
 
 /** millstream's `contextExecutor` cannot see our AsyncLocalStorage transaction; this one joins it (else the pool). */
-export function transactionExecutor(transactionManager: ITransactionManager): Executor {
+export function transactionExecutor(transactionManager: TransactionManager): Executor {
   return {
     query: (text, params) => kyselyTx(transactionManager.getUntypedExecutor()).query(text, params),
   };

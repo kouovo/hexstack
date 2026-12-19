@@ -1,4 +1,5 @@
 import { defineEvent, type EventItem } from "@millstream/cqrs";
+import { Result } from "better-result";
 import { expect, test, vi } from "vitest";
 
 import { z } from "../zod";
@@ -46,10 +47,10 @@ test("durable events go to the outbox inside the transaction; all events are bro
     a.created("a");
     s.tracker.track(a, b, a); // duplicates are collected once
     b.completed("b"); // recorded after track(): still collected
-    return "done";
+    return Result.ok("done");
   });
 
-  expect(result).toBe("done");
+  expect(result).toEqual(Result.ok("done"));
   // Only TodoCompletedEvent has an outbox subscription, so only it is written to the outbox.
   expect(s.log).toEqual(["outbox:completed_b", "commit", "bus:created_a,completed_b"]);
   expect(a.hasDomainEvents()).toBe(false);
@@ -73,7 +74,7 @@ test("an outbox failure rolls the transaction back", async () => {
   const s = setup();
   s.outbox.publishMany.mockRejectedValueOnce(new Error("outbox down"));
   const a = new Recorder();
-  await expect(s.transaction.run(async () => (a.completed("a"), s.tracker.track(a)))).rejects.toThrow("outbox down");
+  await expect(s.transaction.run(async () => (a.completed("a"), s.tracker.track(a), Result.ok()))).rejects.toThrow("outbox down");
   expect(s.log).toEqual(["rollback"]);
 });
 
@@ -81,13 +82,16 @@ test("a broadcast failure cannot fail the committed operation", async () => {
   const s = setup();
   s.bus.publishMany.mockRejectedValueOnce(new Error("bus down"));
   const a = new Recorder();
-  await expect(s.transaction.run(async () => (a.created("a"), s.tracker.track(a), 42))).resolves.toBe(42);
+  await expect(s.transaction.run(async () => (a.created("a"), s.tracker.track(a), Result.ok(42)))).resolves.toEqual(Result.ok(42));
 });
 
 test("nothing tracked or no events: no outbox write, no broadcast", async () => {
   const s = setup();
-  await s.transaction.run(async () => {});
-  await s.transaction.run(async () => s.tracker.track(new Recorder()));
+  await s.transaction.run(async () => Result.ok());
+  await s.transaction.run(async () => {
+    s.tracker.track(new Recorder());
+    return Result.ok();
+  });
   expect(s.outbox.publishMany).not.toHaveBeenCalled();
   expect(s.bus.publishMany).not.toHaveBeenCalled();
 });
@@ -100,8 +104,13 @@ test("a nested run joins the outer one: events published once, after the outer c
   await s.transaction.run(async () => {
     outer.created("o");
     s.tracker.track(outer);
-    await s.transaction.run(async () => (inner.completed("i"), s.tracker.track(inner)));
+    await s.transaction.run(async () => {
+      inner.completed("i");
+      s.tracker.track(inner);
+      return Result.ok();
+    });
     expect(s.log).toEqual([]); // nothing written or broadcast by the inner run
+    return Result.ok();
   });
 
   expect(s.transaction.runs).toHaveLength(1);
@@ -119,6 +128,7 @@ test("an inner throw caught by the outer run still commits its writes, so its ev
         throw new Error("inner failed");
       })
       .catch(() => undefined);
+    return Result.ok();
   });
   expect(s.log).toEqual(["outbox:completed_i", "commit", "bus:completed_i"]);
 });
@@ -128,8 +138,16 @@ test("each outermost transaction collects its own aggregates", async () => {
   const a = new Recorder();
   const b = new Recorder();
   await Promise.all([
-    s.transaction.run(async () => (a.created("a"), s.tracker.track(a))),
-    s.transaction.run(async () => (b.created("b"), s.tracker.track(b))),
+    s.transaction.run(async () => {
+      a.created("a");
+      s.tracker.track(a);
+      return Result.ok();
+    }),
+    s.transaction.run(async () => {
+      b.created("b");
+      s.tracker.track(b);
+      return Result.ok();
+    }),
   ]);
   expect(s.log.filter((entry) => entry.startsWith("bus:")).toSorted()).toEqual(["bus:created_a", "bus:created_b"]);
 });

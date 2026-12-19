@@ -3,6 +3,7 @@ import { type Dialect, Kysely, ParseJSONResultsPlugin } from "kysely";
 import { createLogger } from "../logger";
 import { recordQuery } from "./db.telemetry";
 
+/** Creates the untyped Kysely query builder used by every context, with query telemetry and error logging. */
 export function createKyselyQueryBuilder(dialect: Dialect) {
   const logger = createLogger("database");
 
@@ -20,4 +21,5 @@ export function createKyselyQueryBuilder(dialect: Dialect) {
   });
 }
 
-export type ISqlQueryBuilder = ReturnType<typeof createKyselyQueryBuilder>;
+/** Untyped Kysely query builder shared by every context; each context types its own tables via getExecutor. */
+export type SqlQueryBuilder = ReturnType<typeof createKyselyQueryBuilder>;

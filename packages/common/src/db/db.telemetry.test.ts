@@ -2,6 +2,7 @@ import { context, metrics, SpanKind, SpanStatusCode, trace } from "@opentelemetr
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { AggregationTemporality, MeterProvider, MetricReader } from "@opentelemetry/sdk-metrics";
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
+import { Result } from "better-result";
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 
@@ -84,7 +85,9 @@ test("queries inside a span become CLIENT child spans with parameterized SQL onl
 });
 
 test("transaction boundaries are traced too", async () => {
-  await inSpan(() => db.transactions.withTransaction(() => db.transactions.getExecutor().selectFrom(TABLE).select("id").execute()));
+  await inSpan(() =>
+    db.transactions.withTransaction(async () => Result.ok(await db.transactions.getExecutor().selectFrom(TABLE).select("id").execute())),
+  );
   expect(dbSpans().map((s) => s.name)).toEqual(["BEGIN", `SELECT ${TABLE}`, "COMMIT"]);
 });
 

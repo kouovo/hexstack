@@ -1,4 +1,4 @@
-import type { ISqlQueryBuilder } from "../../db/kysely";
+import type { SqlQueryBuilder } from "../../db/kysely";
 import { SQL_QUERY_BUILDER } from "../../db/query-builder";
 import { container, instanceCachingFactory } from "../../di";
 import { JOB_DISPATCHER } from "../../queue/queue.port";
@@ -11,7 +11,7 @@ export function registerPubSub() {
     useFactory: instanceCachingFactory(
       (c) =>
         new MillstreamDomainEventPipeline(
-          c.resolve<ISqlQueryBuilder>(SQL_QUERY_BUILDER),
+          c.resolve<SqlQueryBuilder>(SQL_QUERY_BUILDER),
           c.resolve<EventSubscriptions>(EVENT_SUBSCRIPTIONS).outbox,
           c.resolve(JOB_DISPATCHER),
         ),
