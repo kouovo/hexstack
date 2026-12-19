@@ -2,6 +2,7 @@ import { container, type InjectionToken } from "@app/common/di";
 
 import type { CliServices } from "./context";
 
+/** Lazy DI facade for the CLI: services and contexts load on the first `resolve`, not for `--help`. */
 export function createCliServices(): CliServices {
   let registration: Promise<void> | undefined;
 

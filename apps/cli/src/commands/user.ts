@@ -1,7 +1,7 @@
 import { MEDIATOR, type Mediator } from "@app/common/cqrs";
-import { NotFoundException } from "@app/common/errors";
-import { AssignRoleCommand, type IUserRepository, USER_REPO } from "@app/identity";
+import { AssignRoleCommand, type UserRepository, USER_REPO } from "@app/identity";
 import { UserEmail, UserEmailSpecification, UserRole } from "@app/identity";
+import { Result } from "better-result";
 import { Command, Option } from "clipanion";
 
 import { AppCommand } from "../base-command";
@@ -17,14 +17,19 @@ export class UserRoleCliCommand extends AppCommand {
   async execute(): Promise<number> {
     // Validate before bootstrapping dependencies or making any changes.
     const email = UserEmail.create(this.email);
-    const role = UserRole.create(this.role);
-    const users = await this.context.services.resolve<IUserRepository>(USER_REPO);
-    const user = await users.findOne(new UserEmailSpecification(email));
-    if (!user) throw new NotFoundException("No account with this email; sign up first");
+    if (Result.isError(email)) return this.fail(email.error.message);
+    const roleResult = UserRole.create(this.role);
+    if (Result.isError(roleResult)) return this.fail(roleResult.error.message);
+    const role = roleResult.value;
+
+    const users = await this.context.services.resolve<UserRepository>(USER_REPO);
+    const user = await users.findOne(new UserEmailSpecification(email.value));
+    if (!user) return this.fail("No account with this email; sign up first");
 
     const mediator = await this.context.services.resolve<Mediator>(MEDIATOR);
     const result = await mediator.execute(AssignRoleCommand, { userId: user.id.value, role: role.value });
-    this.write(result);
+    if (Result.isError(result)) return this.fail(result.error.message);
+    this.write(result.value);
     return 0;
   }
 }

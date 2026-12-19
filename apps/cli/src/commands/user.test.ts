@@ -3,17 +3,16 @@ import { PassThrough } from "node:stream";
 import { MEDIATOR } from "@app/common/cqrs";
 import type { InjectionToken } from "@app/common/di";
 import { AssignRoleCommand, USER_REPO } from "@app/identity";
-import { PasswordHash, UserEmail, UserEmailSpecification, UserEntity, UserPasswordHashSpecification } from "@app/identity";
+import { PasswordHash, UserEmail, UserEntity } from "@app/identity";
+import { Result } from "better-result";
 import { expect, test, vi } from "vitest";
 
 import type { CliServices } from "../context";
 import { createCli } from "../create-cli";
 
 function setup(found = true) {
-  const user = UserEntity.signUp(
-    new UserEmailSpecification(UserEmail.create("ada@example.com")).and(new UserPasswordHashSpecification(PasswordHash.rehydrate("$stub"))),
-  );
-  const execute = vi.fn(async () => ({ id: user.id.value, email: user.email.value, role: "admin" }));
+  const user = UserEntity.signUp(UserEmail.create("ada@example.com").unwrap(), PasswordHash.rehydrate("$stub"));
+  const execute = vi.fn(async () => Result.ok({ id: user.id.value, email: user.email.value, role: "admin" }));
   const findOne = vi.fn(async () => (found ? user : undefined));
   const resolve = vi.fn(async (token: InjectionToken<unknown>): Promise<unknown> => {
     if (token === USER_REPO) return { findOne };
