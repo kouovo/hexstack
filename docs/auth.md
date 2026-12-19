@@ -72,11 +72,11 @@ Checking is context-independent ([`@app/common/auth`](../packages/common/src/aut
 
 | Function / port                 | Behavior                                                                                 |
 | ------------------------------- | ---------------------------------------------------------------------------------------- |
-| `currentPrincipal()`            | The request's principal; throws `UnauthorizedException` (401) when anonymous             |
-| `authorize(required?)`          | `currentPrincipal()` plus the permission check; throws `ForbiddenException` (403)        |
+| `currentPrincipal()`            | `Result` with the request's principal; `Err(UnauthorizedError)` (401) when anonymous |
+| `authorize(required?)`          | `currentPrincipal()` plus the permission check; `Err(ForbiddenError)` (403) when lacking |
 | `AuthorizationPolicy` port      | `roleHasPermissions(role, required)`; implemented by identity's `RoleAuthorizationPolicy` |
 
-- RPC procedures call `authorize(meta.permissions)` unless `public: true` ([procedure.ts](../packages/common/src/rpc/procedure.ts)).
+- RPC procedures call `authorize(meta.permissions)` unless `public: true` ([procedure.ts](../packages/common/src/rpc/procedure.ts)) and report an `Err` through `reportRpcResult`.
   Public procedures: `ping`, `auth.signUp`, `auth.signIn`, `auth.me`.
 - Every listed permission is required. Unknown roles have no permissions.
 - A contract test ([router.test.ts](../packages/api-contract/src/router.test.ts)) fails if a procedure requires a

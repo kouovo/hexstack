@@ -55,18 +55,18 @@ Procedures are built with [`rpcQuery` / `rpcMutation`](../packages/common/src/rp
 | `auth.signOut`       | mutation | signed in         | —                                             | `{ ok: true }`          |
 | `auth.signOutAll`    | mutation | signed in         | —                                             | `{ ok: true }`          |
 | `auth.me`            | query    | public            | —                                             | `{ user, permissions }` or `null` |
-| `user.list`          | query    | `user:list`       | `{ email?, limit? }`                          | `IUserDTO[]`            |
-| `user.assignRole`    | mutation | `user:assignRole` | `{ userId, role }`                            | `IUserDTO`              |
-| `todo.create`        | mutation | `todo:create`     | `{ title }`                                   | `ITodoDTO`              |
-| `todo.complete`      | mutation | `todo:complete`   | `{ todoId }`                                  | `ITodoDTO`              |
-| `todo.archive`       | mutation | `todo:archive`    | `{ todoId }`                                  | `ITodoDTO`              |
-| `todo.list`          | query    | `todo:read`       | `{ status?, limit? }`                         | `ITodoDTO[]`            |
+| `user.list`          | query    | `user:list`       | `{ email?, limit? }`                          | `UserDTO[]`            |
+| `user.assignRole`    | mutation | `user:assignRole` | `{ userId, role }`                            | `UserDTO`              |
+| `todo.create`        | mutation | `todo:create`     | `{ title }`                                   | `TodoDTO`              |
+| `todo.complete`      | mutation | `todo:complete`   | `{ todoId }`                                  | `TodoDTO`              |
+| `todo.archive`       | mutation | `todo:archive`    | `{ todoId }`                                  | `TodoDTO`              |
+| `todo.list`          | query    | `todo:read`       | `{ status?, limit? }`                         | `TodoDTO[]`            |
 
 The session token is only ever sent in the `HttpOnly` cookie, never in a response body. The wire format is oRPC's
 (`{ "json": … }` envelope). Errors: see [errors.md](errors.md#http-and-rpc).
 
-DTOs: [`ITodoDTO`](../packages/todo/src/app/todo.dto.ts) (`id`, `title`, `status`, `completedAt`,
-`completionNotifiedAt`, `createdAt`, `updatedAt`), [`IUserDTO`](../packages/identity/src/app/user.dto.ts)
+DTOs: [`TodoDTO`](../packages/todo/src/app/todo.dto.ts) (`id`, `title`, `status`, `completedAt`,
+`completionNotifiedAt`, `createdAt`, `updatedAt`), [`UserDTO`](../packages/identity/src/app/user.dto.ts)
 (`id`, `email`, `role`, `createdAt`).
 
 ## REST: `GET /todos`
@@ -80,13 +80,14 @@ A hand-written adapter for the same `ListTodosQuery` as `todo.list`.
 
 | Response                                 | When                                    |
 | ---------------------------------------- | --------------------------------------- |
-| 200 `{ "todos": [ITodoDTO, …] }`         | Success                                 |
-| 401 `{ "_tag": "UnauthorizedException" }` | No valid session                        |
-| 403 `{ "_tag": "ForbiddenException" }`    | Role lacks `todo:read`                  |
+| 200 `{ "todos": [TodoDTO, …] }`         | Success                                 |
+| 401 `{ "_tag": "UnauthorizedError" }` | No valid session                        |
+| 403 `{ "_tag": "ForbiddenError" }`    | Role lacks `todo:read`                  |
 | 400 `{ "_tag": "InvalidInput" }`          | `status` or `limit` fails the schema    |
 
 Hono routes do not run oRPC middleware, so the handler calls `authorize({ todo: ["read"] })` from
-[`@app/common/auth`](../packages/common/src/auth/authorization.ts) itself. Any non-RPC route must do the same.
+[`@app/common/auth`](../packages/common/src/auth/authorization.ts) itself and reports an `Err` through
+`projectPublicError` / `reportHttpError`. Any non-RPC route must do the same.
 
 ## Calling the API with curl
 

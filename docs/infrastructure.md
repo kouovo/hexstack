@@ -39,7 +39,7 @@ in process to the three todo events, bumps the namespace after commit.
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | What to cache      | JSON-compatible DTOs only; never entities, hashes, sessions or authorization decisions. Scoped reads put the scope in the namespace or key, after authorization |
 | Versions           | One Redis counter per namespace (`<CACHE_NAMESPACE>:cver:<namespace>`); value keys embed the version. A load that started before a bump writes under the old version and is never read. Old entries expire by TTL |
-| Negative entries   | A loader returning `undefined` or throwing `NotFoundException` is cached for `emptyTtlSeconds` (default 30) and replayed as `NotFoundException`. Other errors are not cached |
+| Negative entries   | A loader returning `Ok(undefined)` or `Err(NotFoundError)` is cached for `emptyTtlSeconds` (default 30) and replayed as `Err(NotFoundError)`. Other `Err` values and thrown exceptions are not cached |
 | Stampedes          | With `lock: true`, one replica takes a 5 s per-key lease (`LockPort.tryAcquire`), re-checks the cache and loads; the others poll the cache (10→100 ms, jittered) and return the fill. A load that outlives its lease returns its value without writing it. A lock-store error loads at once without single-flight; waiting longer than 2 s loads too |
 | Failures           | Fail open: read errors are misses, write errors are logged, an unreadable version skips the cache for that call                              |
 | Connection         | Own Redis connection ([cache-redis-client.ts](../packages/common/src/cache/redis/cache-redis-client.ts)), 250 ms command timeout; commands queue only until the first connection, then fail fast |
@@ -57,7 +57,7 @@ release and extension in Lua that only touch the caller's own token.
 
 | Method                        | Behavior                                                                                                       |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `using(resource, ttlMs, fn)`  | Retries with jittered exponential backoff (50→500 ms) for up to 2 s, then `LockContentionError` (423, retryable). Extends the lease every `ttl / 3` while `fn` runs; a lost lease aborts `signal` (`assertLockHeld`) |
+| `using(resource, ttlMs, fn)`  | Retries with jittered exponential backoff (50→500 ms) for up to 2 s, then returns `Err(LockContentionError)` (423, retryable). `fn` returns `Result<T, E>`, which `using` passes through. Extends the lease every `ttl / 3` while `fn` runs; a lost lease aborts `signal` (`assertLockHeld`) |
 | `tryAcquire(resource, ttlMs)` | One attempt, no wait, no extension: a `LockLease` or `undefined`. `release()` never throws                     |
 
 Redis errors propagate at once and are never retried as contention. A lock coordinates; it is not a correctness
@@ -73,11 +73,11 @@ guarantee: keep database constraints authoritative.
 | `deleteObject({ key })`                                    | Idempotent                                                           |
 | `createSignedObjectUrl({ key, method, expiresInSeconds })` | GET or PUT URL, 1–3600 s; `minio` driver only                        |
 
-Missing objects raise `NotFoundException`; permission, bucket, network and provider failures are errors, not misses.
+Missing objects return `Err(NotFoundError)`; invalid keys/headers/options return `Err(StorageError)`. Permission, bucket, network and provider failures are returned as `Err(InternalServerError)` or `Err(NotImplementedError)` for unsupported operations, never treated as misses. Invalid adapter configuration throws at startup.
 
 | Driver  | Configuration                                                                                                 | Notes                                                                                                                         |
 | ------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `local` (default) | `STORAGE_BUCKET`, `STORAGE_LOCAL_ROOT` (relative to the process cwd; use an absolute path to share it) | Hashed file names with metadata sidecars under the bucket; temporary writes protect existing objects. Development only; signing throws `NotImplementException` |
+| `local` (default) | `STORAGE_BUCKET`, `STORAGE_LOCAL_ROOT` (relative to the process cwd; use an absolute path to share it) | Hashed file names with metadata sidecars under the bucket; temporary writes protect existing objects. Development only; signing returns `Err(NotImplementedError)` |
 | `minio` | `STORAGE_MINIO_ENDPOINT`, `STORAGE_MINIO_ACCESS_KEY`, `STORAGE_MINIO_SECRET_KEY`, `STORAGE_MINIO_REGION`, `STORAGE_MINIO_USE_SSL` | MinIO or a private S3-compatible endpoint. HTTPS endpoints require `USE_SSL=true`. The endpoint must be reachable by whoever uses signed URLs |
 
 Local MinIO: `pnpm infra:storage` starts MinIO, creates `STORAGE_BUCKET` and disables anonymous access; then set

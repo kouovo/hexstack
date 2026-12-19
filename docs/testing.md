@@ -40,7 +40,8 @@ registerApplication([identityContext, todoContext]);
 
 Use-case tests construct handlers directly, with
 [`FakeApplicationTransaction`](../packages/common/src/cqrs/testing/index.ts) (`@app/common/cqrs/testing`): it has
-the real nesting and commit-hook semantics and records `"commit"` / `"rollback"` in its `log`. In-memory repositories
+the real nesting and commit-hook semantics, takes `() => Promise<Result<T, E>>` callbacks, and records `"commit"` /
+`"rollback"` in its `log`. In-memory repositories
 call `DomainEventTracker.track` like the SQL ones. The tracker takes the set of durable event names as its fourth
 argument; pass `outboxEventNames(TODO_SUBSCRIPTIONS)` to reproduce production behavior, or `new Set()` when the test
 does not involve the outbox. Fixtures persisted outside a transaction must have no pending events
@@ -50,7 +51,7 @@ does not involve the outbox. Fixtures persisted outside a transaction must have 
 
 [`createTestDatabase()`](../packages/common/src/db/testing/test-database.ts) starts an in-memory PGlite instance and
 applies [apps/api/drizzle/postgres](../apps/api/drizzle/postgres), the same migrations production runs. It returns the
-query builder and a `TransactionManager`. PGlite is single-connection, so concurrent transactions cannot be tested;
+query builder and a `KyselyTransactionManager`. PGlite is single-connection, so concurrent transactions cannot be tested;
 conditional updates are tested sequentially.
 
 ## Not covered by the suite

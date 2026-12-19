@@ -59,8 +59,8 @@ with the context's own table map:
 
 ```ts
 @singleton()
-export class TodoRepository implements ITodoRepository {
-  constructor(@injectTransactionManager() private readonly transactions: ITransactionManager) {}
+export class KyselyTodoRepository implements TodoRepository {
+  constructor(@injectTransactionManager() private readonly transactions: TransactionManager) {}
 
   async insert(todo: TodoEntity): Promise<void> {
     await this.transactions.getExecutor<TodoDatabase>().insertInto(TODO_TABLE).values(toTodoRecord(todo)).execute();
@@ -91,7 +91,7 @@ await repo.find(spec, { limit: 50 });
 | --------------------------------------------------------------------------------------------------------------- |
 | Specifications compose with `.and()`, `.or()`, `.not()`                                                         |
 | `specificationBuilder()` ANDs optional filters and skips undefined values                                      |
-| Factories accept a specification: `TodoEntity.create(new TodoTitleSpecification(title))` writes its value      |
+| Factories take parsed value objects (`TodoEntity.create(title)`); specifications only match and translate to SQL  |
 | Every specification has a visitor method and a SQL implementation                                               |
 | Specifications never accept column names or SQL fragments                                                       |
 

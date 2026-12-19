@@ -72,7 +72,7 @@ Arrows are imports, not call order.
 4. **`app` imports its own `domain`, common ports** (`@app/common/cqrs`, `events`, `cache`, `lock`, `queue`,
    `storage`, …) **and `di`/`logger`/`zod`**, never common adapters (`@app/common/db`, `cache/redis`, `queue/bullmq`, …).
    From its own `adapters/`, `app` imports only repository interfaces, record types and tokens; handlers depend on
-   `ITodoRepository`, never on `TodoRepository`.
+   `TodoRepository`, never on `KyselyTodoRepository`.
 5. **Apps import contexts through their package root** (`@app/todo`, `@app/identity`); a context's `index.ts` is its
    public API. Adapters are not exported.
 
@@ -85,11 +85,11 @@ live in separate subpaths, so importing a port never loads its driver.
 
 | Subpath                                                   | Contents                                                                          |
 | --------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `ddd`                                                     | `Entity`, `ValueObject`, specifications, state machine, ids, `DomainError`        |
-| `errors`                                                  | Common errors, `PublicErrorMap`, `PublicErrorCatalog`, `HTTP_STATUS`              |
+| `ddd`                                                     | `Entity`, `ValueObject`, specifications, state machine, ids, `TaggedError`-based `DomainError` contract |
+| `errors`                                                  | Common errors, `PublicErrorMap`, `PublicErrorCatalog`, `HTTP_STATUS`, `projectPublicError` |
 | `di`, `env`, `env/client`, `logger`, `zod`                | tsyringe, validated environment, pino logger, Zod                                 |
 | `context`                                                 | Request-scoped `AsyncLocalStorage`: request id, client address, principal         |
-| `auth`                                                    | `Permissions`, `AuthorizationPolicy` port, `currentPrincipal()`, `authorize()`    |
+| `auth`                                                    | `Permissions`, `AuthorizationPolicy` port, Result-returning `currentPrincipal()`, `authorize()` |
 | `cqrs`                                                    | Mediator, `handle()`, `DomainEventTracker`, `ApplicationTransactionPort`          |
 | `events`                                                  | Subscriptions, in-process event bus, outbox workers, pipeline port                |
 | `events/millstream`                                       | Outbox relay (`MillstreamDomainEventPipeline`)                                    |
@@ -113,7 +113,7 @@ A context describes what it contributes to a process:
 export const todoContext: BoundedContext = {
   name: "todo",
   registerAdapters(container) {
-    container.registerSingleton(TODO_REPO, TodoRepository);
+    container.registerSingleton(TODO_REPO, KyselyTodoRepository);
   },
   handlers: TODO_HANDLERS, // app/app.ts
   subscriptions: TODO_SUBSCRIPTIONS, // ports/events.ts
@@ -160,7 +160,7 @@ An authenticated `todo.complete` call:
 | 5    | [todo ports/rpc.ts](../packages/todo/src/ports/rpc.ts)                                        | Dispatches `CompleteTodoCommand` through the mediator                 |
 | 6    | [complete-todo.command.ts](../packages/todo/src/app/command/complete-todo.command.ts)         | Loads the aggregate, applies the transition, persists in a transaction |
 | 7    | [domain-event-tracker.ts](../packages/common/src/cqrs/domain-event-tracker.ts)                | Repository tracks the aggregate; outbox row before commit, broadcast after |
-| 8    | [common rpc/errors.ts](../packages/common/src/rpc/errors.ts)                                  | Maps thrown domain errors through the public error catalog            |
+| 8    | [common rpc/errors.ts](../packages/common/src/rpc/errors.ts)                                  | `reportRpcResult` unwraps the use-case `Result`; the middleware maps `Err` through the public error catalog |
 
 Authorization is checked by the context-independent procedure builder through the
 [`AuthorizationPolicy`](../packages/common/src/auth/authorization.ts) port, which the identity context implements
