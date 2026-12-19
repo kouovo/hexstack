@@ -1,25 +1,25 @@
-import { AggregateRoot, type IEntityState } from "@app/common/ddd";
+import { AggregateRoot, type EntityState } from "@app/common/ddd";
+import { Result } from "better-result";
 
 import { TodoArchivedEvent } from "./events/todo-archived.event";
 import { TodoCompletedEvent } from "./events/todo-completed.event";
 import { TodoCreatedEvent } from "./events/todo-created.event";
-import type { TodoSpecification } from "./specs/todo.specification";
 import { TodoId } from "./todo-id.value-object";
 import { TodoStatus, type TodoStatusValue } from "./todo-status.value-object";
 import type { TodoTitle } from "./todo-title.value-object";
 import { TodoTransitionNotAllowedError } from "./todo.errors";
 
-export interface ITodoState extends IEntityState<TodoId> {
+export interface TodoState extends EntityState<TodoId> {
   title: TodoTitle;
   status: TodoStatus;
   completedAt: Date | null;
-  /** Set once by the completion job (ITodoRepository.markCompletionNotified). */
+  /** Set once by the completion job (TodoRepository.markCompletionNotified). */
   completionNotifiedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
 
-export class TodoEntity extends AggregateRoot<ITodoState> {
+export class TodoEntity extends AggregateRoot<TodoState> {
   get title(): TodoTitle {
     return this.state.title;
   }
@@ -44,43 +44,48 @@ export class TodoEntity extends AggregateRoot<ITodoState> {
     return this.state.updatedAt;
   }
 
-  /** The title has no default: pass a TodoTitleSpecification. */
-  static create(spec: TodoSpecification, at = new Date()): TodoEntity {
-    const state = spec.create({
+  /** Creates a new open todo; `at` is the timestamp used for both createdAt and updatedAt. */
+  static create(title: TodoTitle, at = new Date()): TodoEntity {
+    const todo = new TodoEntity({
       id: TodoId.generate(),
+      title,
       status: TodoStatus.open(),
       completedAt: null,
       completionNotifiedAt: null,
       createdAt: at,
       updatedAt: at,
-    } as ITodoState);
-    const todo = new TodoEntity(state);
+    });
     todo.addDomainEvent(TodoCreatedEvent, { todoId: todo.id.value, title: todo.title.value });
     return todo;
   }
 
-  static rehydrate(state: ITodoState): TodoEntity {
+  static rehydrate(state: TodoState): TodoEntity {
     return new TodoEntity({ ...state });
   }
 
-  complete(at = new Date()): void {
-    this.transitionTo("completed", at);
+  complete(at = new Date()): Result<void, TodoTransitionNotAllowedError> {
+    const transitioned = this.transitionTo("completed", at);
+    if (Result.isError(transitioned)) return transitioned;
     this.state.completedAt = at;
     this.addDomainEvent(TodoCompletedEvent, { todoId: this.id.value, completedAt: at });
+    return Result.ok();
   }
 
-  archive(at = new Date()): void {
+  archive(at = new Date()): Result<void, TodoTransitionNotAllowedError> {
     const previousStatus = this.state.status.value;
-    this.transitionTo("archived", at);
+    const transitioned = this.transitionTo("archived", at);
+    if (Result.isError(transitioned)) return transitioned;
     this.addDomainEvent(TodoArchivedEvent, { todoId: this.id.value, previousStatus, archivedAt: at });
+    return Result.ok();
   }
 
-  private transitionTo(next: TodoStatusValue, at: Date): void {
+  private transitionTo(next: TodoStatusValue, at: Date): Result<void, TodoTransitionNotAllowedError> {
     const from = this.state.status.value;
     if (!this.state.status.canTransitionTo(next)) {
-      throw new TodoTransitionNotAllowedError({ todoId: this.id.value, from, to: next });
+      return Result.err(new TodoTransitionNotAllowedError({ todoId: this.id.value, from, to: next }));
     }
-    this.state.status = TodoStatus.create(next);
+    this.state.status = TodoStatus.rehydrate(next);
     this.state.updatedAt = at;
+    return Result.ok();
   }
 }

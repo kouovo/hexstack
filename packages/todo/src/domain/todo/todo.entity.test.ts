@@ -1,14 +1,24 @@
+import { Result } from "better-result";
 import { describe, expect, test } from "vitest";
 
 import { TodoArchivedEvent } from "./events/todo-archived.event";
 import { TodoCompletedEvent } from "./events/todo-completed.event";
 import { TodoCreatedEvent } from "./events/todo-created.event";
-import { TodoTitleSpecification } from "./specs/todo-title.specification";
 import { TodoTitle } from "./todo-title.value-object";
 import { TodoEntity } from "./todo.entity";
 import { TodoTransitionNotAllowedError, TodoTitleInvalidError } from "./todo.errors";
 
-const newTodo = () => TodoEntity.create(new TodoTitleSpecification(TodoTitle.create("Write the README")));
+const ok = <T, E>(result: Result<T, E>): T => {
+  if (Result.isError(result)) throw result.error;
+  return result.value;
+};
+
+const errOf = <T, E>(result: Result<T, E>): E => {
+  if (Result.isOk(result)) throw new Error("expected Err result");
+  return result.error;
+};
+
+const newTodo = () => TodoEntity.create(ok(TodoTitle.create("Write the README")));
 
 describe(TodoEntity.name, () => {
   test("create starts open and records TodoCreatedEvent", () => {
@@ -23,7 +33,7 @@ describe(TodoEntity.name, () => {
     const todo = newTodo();
     todo.clearDomainEvents();
     const at = new Date("2024-01-01T00:00:00Z");
-    expect(todo.complete(at)).toBeUndefined();
+    expect(ok(todo.complete(at))).toBeUndefined();
     expect(todo.status.value).toBe("completed");
     expect(todo.completedAt).toEqual(at);
     const [event] = todo.clearDomainEvents();
@@ -31,45 +41,50 @@ describe(TodoEntity.name, () => {
     expect(event!.uuid).toMatch(/^event/); // fixed at record time: every transport carries the same id
   });
 
-  test("completing twice throws with context; the entity is unchanged and records no event", () => {
+  test("completing twice returns Err with context; the entity is unchanged and records no event", () => {
     const todo = newTodo();
     const completedAt = new Date("2024-01-01T00:00:00Z");
-    todo.complete(completedAt);
+    ok(todo.complete(completedAt));
     todo.clearDomainEvents();
     const updatedAt = todo.updatedAt;
 
-    expect(() => todo.complete(new Date("2024-02-01T00:00:00Z"))).toThrow(TodoTransitionNotAllowedError);
-    expect(() => todo.complete()).toThrow(
-      expect.objectContaining({ _tag: "TodoTransitionNotAllowedError", todoId: todo.id.value, from: "completed", to: "completed" }),
-    );
+    expect(errOf(todo.complete(new Date("2024-02-01T00:00:00Z")))).toBeInstanceOf(TodoTransitionNotAllowedError);
+    expect(errOf(todo.complete())).toMatchObject({
+      _tag: "TodoTransitionNotAllowedError",
+      todoId: todo.id.value,
+      from: "completed",
+      to: "completed",
+    });
     expect(todo.status.value).toBe("completed");
     expect(todo.completedAt).toEqual(completedAt);
     expect(todo.updatedAt).toBe(updatedAt);
     expect(todo.clearDomainEvents()).toEqual([]);
   });
 
-  test("archive records TodoArchivedEvent with the status it left; archiving again throws", () => {
+  test("archive records TodoArchivedEvent with the status it left; archiving again returns Err", () => {
     const todo = newTodo();
-    todo.complete();
+    ok(todo.complete());
     todo.clearDomainEvents();
-    expect(todo.archive()).toBeUndefined();
+    expect(ok(todo.archive())).toBeUndefined();
     expect(todo.status.value).toBe("archived");
     const [event] = todo.clearDomainEvents();
     expect(event).toMatchObject({ event: TodoArchivedEvent, payload: { todoId: todo.id.value, previousStatus: "completed" } });
-    expect(() => todo.archive()).toThrow(expect.objectContaining({ from: "archived", to: "archived" }));
+    expect(errOf(todo.archive())).toMatchObject({ _tag: "TodoTransitionNotAllowedError", from: "archived", to: "archived" });
     expect(todo.clearDomainEvents()).toEqual([]);
   });
 
-  test("completing an archived todo throws", () => {
+  test("completing an archived todo returns Err", () => {
     const todo = newTodo();
-    todo.archive();
-    expect(() => todo.complete()).toThrow(
-      expect.objectContaining({ _tag: "TodoTransitionNotAllowedError", from: "archived", to: "completed" }),
-    );
+    ok(todo.archive());
+    expect(errOf(todo.complete())).toMatchObject({
+      _tag: "TodoTransitionNotAllowedError",
+      from: "archived",
+      to: "completed",
+    });
     expect(todo.status.value).toBe("archived");
   });
 
   test("title is validated", () => {
-    expect(() => TodoTitle.create("   ")).toThrow(TodoTitleInvalidError);
+    expect(errOf(TodoTitle.create("   "))).toBeInstanceOf(TodoTitleInvalidError);
   });
 });

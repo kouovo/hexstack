@@ -2,6 +2,7 @@ import type { PublicErrorMap } from "@app/common/errors";
 
 import type { TodoError } from "../domain/todo/todo.errors";
 
+/** Public projection of todo failures; messages and metadata are safe for clients. */
 export const TODO_PUBLIC_ERRORS = {
   TodoNotFoundError: (error) => ({
     _tag: error._tag,

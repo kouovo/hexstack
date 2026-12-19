@@ -1,6 +1,6 @@
 import type { TodoId } from "../todo-id.value-object";
-import type { ITodoState, TodoEntity } from "../todo.entity";
-import type { ITodoSpecVisitor } from "../todo.type";
+import type { TodoEntity } from "../todo.entity";
+import type { TodoSpecVisitor } from "../todo.type";
 import { TodoSpecification } from "./todo.specification";
 
 export class TodoIdSpecification extends TodoSpecification {
@@ -12,11 +12,7 @@ export class TodoIdSpecification extends TodoSpecification {
     return todo.id.equals(this.id);
   }
 
-  override create(state: ITodoState): ITodoState {
-    return { ...state, id: this.id };
-  }
-
-  accept(visitor: ITodoSpecVisitor): void {
+  accept(visitor: TodoSpecVisitor): void {
     visitor.id(this);
   }
 }

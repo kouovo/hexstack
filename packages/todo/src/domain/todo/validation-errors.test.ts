@@ -1,4 +1,5 @@
-import { DomainError } from "@app/common/ddd";
+import { isDomainError } from "@app/common/ddd";
+import { Result } from "better-result";
 import { expect, test } from "vitest";
 
 import { TodoId } from "./todo-id.value-object";
@@ -13,15 +14,13 @@ const cases = [
   [() => TodoStatus.create("paused"), TodoStatusInvalidError, { status: "paused" }],
 ] as const;
 
-test.each(cases)("invalid value throws its specific domain class (%#)", (create, ErrorClass, fields) => {
-  let caught: unknown;
-  try {
-    create();
-  } catch (error) {
-    caught = error;
-  }
-  expect(caught).toBeInstanceOf(DomainError);
-  expect(caught).toBeInstanceOf(ErrorClass);
-  expect(caught).toMatchObject({ _tag: ErrorClass.name, retryable: false, ...fields });
-  expect(caught).not.toHaveProperty("code");
+test.each(cases)("invalid value returns its specific domain error (%#)", (create, ErrorClass, fields) => {
+  const result: Result<unknown, Error> = create();
+  expect(Result.isError(result)).toBe(true);
+  if (Result.isOk(result)) throw new Error("expected Err result");
+  const error = result.error;
+  expect(isDomainError(error)).toBe(true);
+  expect(error).toBeInstanceOf(ErrorClass);
+  expect(error).toMatchObject({ _tag: ErrorClass.name, retryable: false, ...fields });
+  expect(error).not.toHaveProperty("code");
 });

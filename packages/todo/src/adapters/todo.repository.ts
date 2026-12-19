@@ -1,5 +1,5 @@
 import { type DomainEventTracker, injectDomainEventTracker } from "@app/common/cqrs";
-import { toPersistenceDate, type ITransactionManager, injectTransactionManager } from "@app/common/db";
+import { type TransactionManager, injectTransactionManager } from "@app/common/db";
 import { inject, singleton } from "@app/common/di";
 
 import { toTodoEntity, toTodoRecord } from "../app/todo.mapper";
@@ -25,7 +25,7 @@ export type FindTodosOptions = {
   limit: number;
 };
 
-export interface ITodoRepository {
+export interface TodoRepository {
   findOne(spec: TodoSpecification): Promise<TodoEntity | undefined>;
   /** Newest first. */
   find(spec: TodoSpecification | undefined, options: FindTodosOptions): Promise<TodoEntity[]>;
@@ -40,9 +40,9 @@ export const TODO_REPO = Symbol.for("TODO_REPO");
 export const injectTodoRepo = () => inject(TODO_REPO);
 
 @singleton()
-export class TodoRepository implements ITodoRepository {
+export class KyselyTodoRepository implements TodoRepository {
   constructor(
-    @injectTransactionManager() private readonly transactions: ITransactionManager,
+    @injectTransactionManager() private readonly transactions: TransactionManager,
     @injectDomainEventTracker() private readonly events: DomainEventTracker,
   ) {}
 
@@ -97,7 +97,7 @@ export class TodoRepository implements ITodoRepository {
     const result = await this.transactions
       .getExecutor<TodoDatabase>()
       .updateTable(TODO_TABLE)
-      .set({ completion_notified_at: toPersistenceDate(at) })
+      .set({ completion_notified_at: at })
       .where("id", "=", id.value)
       .where("status", "=", "completed")
       .where("completion_notified_at", "is", null)

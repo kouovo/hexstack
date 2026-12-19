@@ -1,25 +1,30 @@
 import { uncached } from "@app/common/cache/testing";
 import { DomainEventTracker } from "@app/common/cqrs";
-import { FakeApplicationTransaction } from "@app/common/cqrs/testing";
+import { FakeApplicationTransaction, parsedHandler } from "@app/common/cqrs/testing";
 import { outboxEventNames } from "@app/common/events";
+import { Result } from "better-result";
 import { describe, expect, test, vi } from "vitest";
 
-import type { ITodoRepository } from "../adapters/todo.repository";
+import type { TodoRepository } from "../adapters/todo.repository";
 import { TodoCompletedEvent } from "../domain/todo/events/todo-completed.event";
-import { TodoTitleSpecification } from "../domain/todo/specs/todo-title.specification";
 import type { TodoSpecification } from "../domain/todo/specs/todo.specification";
 import type { TodoId } from "../domain/todo/todo-id.value-object";
 import type { TodoStatusValue } from "../domain/todo/todo-status.value-object";
 import { TodoTitle } from "../domain/todo/todo-title.value-object";
 import { TodoEntity } from "../domain/todo/todo.entity";
 import { TODO_SUBSCRIPTIONS } from "../ports/events";
-import { CompleteTodoCommandHandler } from "./command/complete-todo.command";
-import { CreateTodoCommandHandler } from "./command/create-todo.command";
+import { CompleteTodoCommandHandler, completeTodoCommand } from "./command/complete-todo.command";
+import { CreateTodoCommandHandler, createTodoCommand } from "./command/create-todo.command";
 import { NotifyTodoCompletedEventHandler } from "./event/notify-todo-completed-event.handler";
-import { ListTodosQueryHandler } from "./query/list-todos.query";
+import { ListTodosQueryHandler, listTodosQuery } from "./query/list-todos.query";
+
+const ok = <T, E>(result: Result<T, E>): T => {
+  if (Result.isError(result)) throw result.error;
+  return result.value;
+};
 
 /** Same conditional-update and tracking contract as the SQL adapter; `status`/`notified` model the stored columns. */
-class InMemoryTodoRepository implements ITodoRepository {
+class InMemoryTodoRepository implements TodoRepository {
   readonly rows = new Map<string, { status: TodoStatusValue; notified: boolean; todo: TodoEntity }>();
 
   /** Without a tracker (fixtures), events are not published. */
@@ -57,24 +62,27 @@ function setup() {
   const outbox = { publishMany: vi.fn(async () => []) };
   const eventBus = { publishMany: vi.fn(async () => []) };
   const repo = new InMemoryTodoRepository(new DomainEventTracker(transaction, outbox, eventBus, outboxEventNames(TODO_SUBSCRIPTIONS)));
+  const create = new CreateTodoCommandHandler(repo, transaction);
+  const complete = new CompleteTodoCommandHandler(repo, transaction);
+  const list = new ListTodosQueryHandler(repo, uncached());
   return {
     repo,
     order,
     eventBus,
     outbox,
-    create: new CreateTodoCommandHandler(repo, transaction),
-    complete: new CompleteTodoCommandHandler(repo, transaction),
-    list: new ListTodosQueryHandler(repo, uncached()),
+    create: parsedHandler(createTodoCommand, (input) => create.execute(input)),
+    complete: parsedHandler(completeTodoCommand, (input) => complete.execute(input)),
+    list: parsedHandler(listTodosQuery, (input) => list.execute(input)),
   };
 }
 
 describe("todo use cases", () => {
   test("complete publishes TodoCompletedEvent to the outbox inside the transaction", async () => {
     const s = setup();
-    const created = await s.create.execute({ title: "ship it" });
+    const created = ok(await s.create.execute({ title: "ship it" }));
     s.outbox.publishMany.mockClear();
 
-    const completed = await s.complete.execute({ todoId: created.id });
+    const completed = ok(await s.complete.execute({ todoId: created.id }));
 
     expect(completed.status).toBe("completed");
     expect(s.outbox.publishMany).toHaveBeenCalledExactlyOnceWith([
@@ -84,27 +92,33 @@ describe("todo use cases", () => {
     expect(s.eventBus.publishMany).toHaveBeenLastCalledWith([expect.objectContaining({ event: TodoCompletedEvent })]);
   });
 
-  test("unknown todo throws TodoNotFoundError and rolls back", async () => {
+  test("unknown todo returns Err(TodoNotFoundError) and rolls back", async () => {
     const s = setup();
-    await expect(s.complete.execute({ todoId: "todo_missing" })).rejects.toMatchObject({
-      _tag: "TodoNotFoundError",
-      todoId: "todo_missing",
+    expect(await s.complete.execute({ todoId: "todo_missing" })).toMatchObject({
+      status: "error",
+      error: {
+        _tag: "TodoNotFoundError",
+        todoId: "todo_missing",
+      },
     });
     expect(s.order).toEqual(["rollback"]);
   });
 
-  test("completing twice throws TodoTransitionNotAllowedError; no write, outbox row or broadcast", async () => {
+  test("completing twice returns Err(TodoTransitionNotAllowedError); no write, outbox row or broadcast", async () => {
     const s = setup();
-    const created = await s.create.execute({ title: "once" });
-    await s.complete.execute({ todoId: created.id });
+    const created = ok(await s.create.execute({ title: "once" }));
+    ok(await s.complete.execute({ todoId: created.id }));
     s.outbox.publishMany.mockClear();
     s.eventBus.publishMany.mockClear();
     const update = vi.spyOn(s.repo, "updateIfStatus");
 
-    await expect(s.complete.execute({ todoId: created.id })).rejects.toMatchObject({
-      _tag: "TodoTransitionNotAllowedError",
-      from: "completed",
-      to: "completed",
+    expect(await s.complete.execute({ todoId: created.id })).toMatchObject({
+      status: "error",
+      error: {
+        _tag: "TodoTransitionNotAllowedError",
+        from: "completed",
+        to: "completed",
+      },
     });
     expect(update).not.toHaveBeenCalled();
     expect(s.outbox.publishMany).not.toHaveBeenCalled();
@@ -112,15 +126,18 @@ describe("todo use cases", () => {
     expect(s.order.at(-1)).toBe("rollback");
   });
 
-  test("losing the conditional UPDATE race throws TodoModifiedConcurrentlyError; rollback, no outbox append", async () => {
+  test("losing the conditional UPDATE race returns Err(TodoModifiedConcurrentlyError); rollback, no outbox append", async () => {
     const s = setup();
-    const created = await s.create.execute({ title: "race" });
+    const created = ok(await s.create.execute({ title: "race" }));
     s.outbox.publishMany.mockClear();
     vi.spyOn(s.repo, "updateIfStatus").mockResolvedValueOnce(false);
-    await expect(s.complete.execute({ todoId: created.id })).rejects.toMatchObject({
-      _tag: "TodoModifiedConcurrentlyError",
-      todoId: created.id,
-      expectedStatus: "open",
+    expect(await s.complete.execute({ todoId: created.id })).toMatchObject({
+      status: "error",
+      error: {
+        _tag: "TodoModifiedConcurrentlyError",
+        todoId: created.id,
+        expectedStatus: "open",
+      },
     });
     expect(s.outbox.publishMany).not.toHaveBeenCalled();
     expect(s.order.at(-1)).toBe("rollback");
@@ -128,7 +145,7 @@ describe("todo use cases", () => {
 
   test("infrastructure failures are thrown unchanged", async () => {
     const s = setup();
-    const created = await s.create.execute({ title: "db down" });
+    const created = ok(await s.create.execute({ title: "db down" }));
     const failure = new Error("connection terminated");
     vi.spyOn(s.repo, "updateIfStatus").mockRejectedValueOnce(failure);
     await expect(s.complete.execute({ todoId: created.id })).rejects.toBe(failure);
@@ -139,22 +156,22 @@ describe("todo use cases", () => {
 describe("list query", () => {
   test("optional status filter becomes a spec; no filter returns everything", async () => {
     const s = setup();
-    const a = await s.create.execute({ title: "a" });
-    await s.create.execute({ title: "b" });
-    await s.complete.execute({ todoId: a.id });
+    const a = ok(await s.create.execute({ title: "a" }));
+    ok(await s.create.execute({ title: "b" }));
+    ok(await s.complete.execute({ todoId: a.id }));
 
-    expect(await s.list.execute({ limit: 50 })).toHaveLength(2);
-    expect(await s.list.execute({ status: "completed", limit: 50 })).toEqual([expect.objectContaining({ id: a.id })]);
-    expect(await s.list.execute({ status: "archived", limit: 50 })).toEqual([]);
+    expect(ok(await s.list.execute({ limit: 50 }))).toHaveLength(2);
+    expect(ok(await s.list.execute({ status: "completed", limit: 50 }))).toEqual([expect.objectContaining({ id: a.id })]);
+    expect(ok(await s.list.execute({ status: "archived", limit: 50 }))).toEqual([]);
   });
 });
 
 describe("todo async flow", () => {
   test("outbox handler is idempotent: a redelivered job does not notify twice", async () => {
     const repo = new InMemoryTodoRepository();
-    const todo = TodoEntity.create(new TodoTitleSpecification(TodoTitle.create("x")));
+    const todo = TodoEntity.create(TodoTitle.create("x").unwrap());
     await repo.insert(todo);
-    todo.complete();
+    todo.complete().unwrap();
     await repo.updateIfStatus(todo, "open");
     const spy = vi.spyOn(repo, "markCompletionNotified");
 
@@ -168,9 +185,9 @@ describe("todo async flow", () => {
 
   test("a redelivery after a failed invalidation still invalidates the list cache", async () => {
     const repo = new InMemoryTodoRepository();
-    const todo = TodoEntity.create(new TodoTitleSpecification(TodoTitle.create("x")));
+    const todo = TodoEntity.create(TodoTitle.create("x").unwrap());
     await repo.insert(todo);
-    todo.complete();
+    todo.complete().unwrap();
     await repo.updateIfStatus(todo, "open");
 
     const cache = uncached();

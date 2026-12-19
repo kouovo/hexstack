@@ -5,12 +5,12 @@ import type { TodoIdSpecification } from "../domain/todo/specs/todo-id.specifica
 import type { TodoStatusSpecification } from "../domain/todo/specs/todo-status.specification";
 import type { TodoTitleSpecification } from "../domain/todo/specs/todo-title.specification";
 import type { TodoEntity } from "../domain/todo/todo.entity";
-import type { ITodoSpecVisitor } from "../domain/todo/todo.type";
+import type { TodoSpecVisitor } from "../domain/todo/todo.type";
 import type { TODO_TABLE, TodoDatabase as Database } from "./todo.database";
 
 type TodoTable = typeof TODO_TABLE;
 
-export class TodoQueryVisitor extends QueryVisitor<TodoEntity, Database, TodoTable> implements ITodoSpecVisitor {
+export class TodoQueryVisitor extends QueryVisitor<TodoEntity, Database, TodoTable> implements TodoSpecVisitor {
   constructor(protected override readonly eb: ExpressionBuilder<Database, TodoTable>) {
     super(eb);
   }

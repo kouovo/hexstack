@@ -1,5 +1,6 @@
 import { defineStateMachine, ValueObject } from "@app/common/ddd";
 import { z } from "@app/common/zod";
+import { Result } from "better-result";
 
 import { TodoStatusInvalidError } from "./todo.errors";
 
@@ -28,18 +29,18 @@ export class TodoStatus extends ValueObject<TodoStatusValue> {
     return this.state;
   }
 
-  static create(value: string): TodoStatus {
+  static create(value: string): Result<TodoStatus, TodoStatusInvalidError> {
     const parsed = todoStatusSchema.safeParse(value);
-    if (!parsed.success) throw new TodoStatusInvalidError(value);
-    return new TodoStatus(parsed.data);
+    return parsed.success ? Result.ok(new TodoStatus(parsed.data)) : Result.err(new TodoStatusInvalidError(value));
   }
 
   static open(): TodoStatus {
     return new TodoStatus("open");
   }
 
-  static rehydrate(value: string): TodoStatus {
-    return new TodoStatus(todoStatusSchema.parse(value));
+  /** Trusted constructor for an already-parsed status (persisted rows, boundary parsers); does not re-validate. */
+  static rehydrate(value: TodoStatusValue): TodoStatus {
+    return new TodoStatus(value);
   }
 
   canTransitionTo(next: TodoStatusValue): boolean {
