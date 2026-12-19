@@ -1,13 +1,18 @@
+import { isValidStorageBucket } from "../storage/bucket-name";
 import { z } from "../zod";
+
+/** Strict "true"/"false" environment flag; undefined falls back to `fallback`, anything else fails validation. */
+const booleanEnv = (fallback: boolean) =>
+  z
+    .enum(["true", "false"])
+    .default(fallback ? "true" : "false")
+    .transform((value) => value === "true");
 
 export const serverEnvSchema = {
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(3001),
   /** Adds `Secure` to the session cookie. Keep true; Safari needs false for plain-http localhost. */
-  SESSION_COOKIE_SECURE: z
-    .enum(["true", "false"])
-    .default("true")
-    .transform((value) => value === "true"),
+  SESSION_COOKIE_SECURE: booleanEnv(true),
   /** Comma-separated list of browser origins allowed by CORS. */
   CORS_ORIGINS: z
     .string()
@@ -28,29 +33,19 @@ export const serverEnvSchema = {
     .regex(/^[^:\s](?:.*[^:\s])?$/, "must not start/end with ':' or whitespace")
     .default("app:cache"),
   STORAGE_DRIVER: z.enum(["local", "minio"]).default("local"),
-  STORAGE_BUCKET: z
-    .string()
-    .trim()
-    .regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/)
-    .default("app"),
+  STORAGE_BUCKET: z.string().trim().refine(isValidStorageBucket, "must be a valid storage bucket name").default("app"),
   STORAGE_LOCAL_ROOT: z.string().trim().min(1).default(".app-storage"),
   STORAGE_MINIO_ENDPOINT: z.url().default("http://localhost:9000"),
   STORAGE_MINIO_ACCESS_KEY: z.string().min(1).optional(),
   STORAGE_MINIO_SECRET_KEY: z.string().min(1).optional(),
   STORAGE_MINIO_REGION: z.string().trim().min(1).default("us-east-1"),
-  STORAGE_MINIO_USE_SSL: z
-    .enum(["true", "false"])
-    .default("false")
-    .transform((value) => value === "true"),
+  STORAGE_MINIO_USE_SSL: booleanEnv(false),
   /** App connection string. May point at a transaction-mode pooler such as PgBouncer. */
   POSTGRES_URL: z.string().optional(),
   /** Direct (non-pooled) Postgres for migrations, which need session state. Defaults to POSTGRES_URL. */
   POSTGRES_DIRECT_URL: z.string().optional(),
   /** Use named prepared statements. Set false behind poolers without prepared-statement support. */
-  POSTGRES_PREPARE: z
-    .enum(["true", "false"])
-    .default("true")
-    .transform((value) => value === "true"),
+  POSTGRES_PREPARE: booleanEnv(true),
   REDIS_URL: z.string().trim().optional(),
   /** Postgres statement_timeout for ordinary app transactions. 0 = disabled. */
   DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().nonnegative().default(0),

@@ -1,5 +1,6 @@
 import { ValueObject } from "@app/common/ddd";
 import { z } from "@app/common/zod";
+import { Result } from "better-result";
 
 import { TodoTitleInvalidError } from "./todo.errors";
 
@@ -20,12 +21,12 @@ export class TodoTitle extends ValueObject<string> {
     return this.state;
   }
 
-  static create(value: string): TodoTitle {
+  static create(value: string): Result<TodoTitle, TodoTitleInvalidError> {
     const result = todoTitleSchema.safeParse(value);
-    if (!result.success) throw new TodoTitleInvalidError(value.trim().length);
-    return new TodoTitle(result.data);
+    return result.success ? Result.ok(new TodoTitle(result.data)) : Result.err(new TodoTitleInvalidError(value.trim().length));
   }
 
+  /** Trusted constructor for an already-validated title (persisted rows, boundary parsers); does not re-validate. */
   static rehydrate(value: string): TodoTitle {
     return new TodoTitle(value);
   }

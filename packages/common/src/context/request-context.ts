@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import { container, inject, singleton } from "../di";
+import { singleton } from "../di";
 
 export interface RequestPrincipal {
   userId: string;
@@ -17,14 +17,9 @@ export interface RequestContextState {
 
 export const requestContextStorage = new AsyncLocalStorage<RequestContextState>();
 
-export interface IRequestContext {
-  getRequestId(): string | undefined;
-  getPrincipal(): RequestPrincipal | undefined;
-  getClientAddress(): string | undefined;
-}
-
+/** Reads the request-scoped context installed by the HTTP middleware; undefined outside a request. */
 @singleton()
-export class RequestContext implements IRequestContext {
+export class RequestContext {
   getRequestId(): string | undefined {
     return requestContextStorage.getStore()?.requestId;
   }
@@ -35,14 +30,5 @@ export class RequestContext implements IRequestContext {
 
   getClientAddress(): string | undefined {
     return requestContextStorage.getStore()?.clientAddress;
-  }
-}
-
-export const REQUEST_CONTEXT = Symbol.for("REQUEST_CONTEXT");
-export const injectRequestContext = () => inject(REQUEST_CONTEXT);
-
-export function registerRequestContext() {
-  if (!container.isRegistered(REQUEST_CONTEXT)) {
-    container.register<IRequestContext>(REQUEST_CONTEXT, { useClass: RequestContext });
   }
 }

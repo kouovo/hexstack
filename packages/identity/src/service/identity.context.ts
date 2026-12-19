@@ -4,9 +4,9 @@ import type { BoundedContext } from "@app/common/service";
 import { Argon2PasswordHasher } from "../adapters/argon2-password-hasher";
 import { RedisTokenBucketRateLimiter } from "../adapters/redis-rate-limiter";
 import { RoleAuthorizationPolicy } from "../adapters/role-authorization-policy";
-import { SessionRepository } from "../adapters/session.repository";
+import { KyselySessionRepository } from "../adapters/session.repository";
 import { SESSION_REPO } from "../adapters/session.repository";
-import { UserRepository } from "../adapters/user.repository";
+import { KyselyUserRepository } from "../adapters/user.repository";
 import { USER_REPO } from "../adapters/user.repository";
 import { IDENTITY_HANDLERS } from "../app/app";
 import { PASSWORD_HASHER } from "../app/password-hasher.port";
@@ -18,8 +18,8 @@ export const identityContext: BoundedContext = {
   name: "identity",
   /** Needs registerRedis() (rate limiter). */
   registerAdapters(container) {
-    container.registerSingleton(USER_REPO, UserRepository);
-    container.registerSingleton(SESSION_REPO, SessionRepository);
+    container.registerSingleton(USER_REPO, KyselyUserRepository);
+    container.registerSingleton(SESSION_REPO, KyselySessionRepository);
     container.registerSingleton(PASSWORD_HASHER, Argon2PasswordHasher);
     container.registerSingleton(RATE_LIMITER, RedisTokenBucketRateLimiter);
   },

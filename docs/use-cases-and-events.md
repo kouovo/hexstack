@@ -15,15 +15,20 @@ Use cases are [millstream](https://github.com/kouovo/millstream) request definit
 result type. The definition is also the payload type its handler receives.
 
 ```ts
-export const CreateTodoCommand = defineCommand("todo.create", createTodoCommand).returns<ITodoDTO>();
-export const ListTodosQuery = defineQuery("todo.list", listTodosQuery).returns<ITodoDTO[]>();
+export const createTodoInput = z.object({ title: todoTitleSchema });
+export const createTodoCommand = createTodoInput.transform((input) => ({ title: TodoTitle.rehydrate(input.title) }));
+export const CreateTodoCommand = defineCommand("todo.create", createTodoCommand).returns<Result<TodoDTO, never>>();
+export const ListTodosQuery = defineQuery("todo.list", listTodosQuery).returns<Result<TodoDTO[], NotFoundError>>();
 ```
+
+The wire schema (`createTodoInput`) is what an RPC port validates; the command schema transforms the validated input
+into domain value objects, so handlers receive parsed types and never re-validate them.
 
 | Rule                                                                                                              |
 | ----------------------------------------------------------------------------------------------------------------- |
 | A command changes state; a query does not perform business writes                                                 |
-| Commands may return a DTO                                                                                         |
-| Handlers implement `IRequestHandler<typeof Definition>` and are `@singleton()` DI classes                         |
+| Commands may return a `Result<DTO, ErrorUnion>` (or `Result<DTO, never>` when they cannot fail expectedly)       |
+| Handlers implement `RequestHandler<typeof Definition>` and are `@singleton()` DI classes                         |
 | Every handler of a context is listed in its `app/app.ts` with `handle(Definition, Handler)`                       |
 | Ports call `mediator.execute(Command, input)` / `mediator.query(Query, input)`, never a handler directly          |
 | The mediator validates the input against the schema (applying defaults) before the handler runs                   |
@@ -33,34 +38,28 @@ The mediator is in-process dispatch (DI token `MEDIATOR`), not a message bus. mi
 
 ## Writing a command handler
 
-A write handler converts input to domain types, loads the aggregate through a repository interface, calls a domain method,
-persists, and returns an explicit DTO. The entity decides whether a transition is allowed; the handler decides what is
-persisted together.
+A write handler receives the parsed command payload (value objects, defaults applied), loads the aggregate through a
+repository interface, calls a domain method, persists, and returns an explicit `Result` DTO. The entity decides whether a
+transition is allowed and returns `Err` when it is not; the handler decides what is persisted together.
 
 ```ts
-const changed = await this.transaction.run(async () => {
-  const todo = await this.todoRepo.findOne(new TodoIdSpecification(id));
-  if (!todo) throw new TodoNotFoundError({ todoId: id.value });
-  const expectedStatus = todo.status.value;
-  todo.complete();
-  if (!(await this.todoRepo.updateIfStatus(todo, expectedStatus))) {
-    throw new TodoModifiedConcurrentlyError({ todoId: id.value, expectedStatus });
-  }
-  return todo;
-});
-return toTodoDTO(changed);
+const changed = await transitionTodo(this.todoRepo, this.transaction, command.todoId, (todo) => todo.complete());
+return changed.map(toTodoDTO);
 ```
 
-The handler only opens a transaction (`ApplicationTransactionPort`); it never touches events. Reference:
-[complete-todo.command.ts](../packages/todo/src/app/command/complete-todo.command.ts). Work that must not run inside
+The shared helper opens a transaction (`ApplicationTransactionPort`) around load → transition → conditional update,
+and never touches events. Reference:
+[complete-todo.command.ts](../packages/todo/src/app/command/complete-todo.command.ts) and
+[transition-todo.ts](../packages/todo/src/app/transition-todo.ts). Work that must not run inside
 the transaction goes before `run` (for example, [sign-up](../packages/identity/src/app/command/sign-up.command.ts)
 hashes the password first, then inserts the user and the first session atomically).
 
 ## Transactions
 
-`ApplicationTransactionPort.run(work, options?)` opens a transaction through the
-[`TransactionManager`](../packages/common/src/db/transaction.ts). The outermost transaction carries two hook lists,
-shared by every nested `run`:
+`ApplicationTransactionPort.run(work, options?)` takes a callback returning `Promise<Result<T, E>>` and opens a
+transaction through the [`TransactionManager`](../packages/common/src/db/transaction.ts). An `Err` rolls the transaction
+back and is returned to the caller; a thrown exception also rolls back and propagates unchanged. The outermost
+transaction carries two hook lists, shared by every nested `run`:
 
 | Hook           | When                                                    | On error                                     |
 | -------------- | ------------------------------------------------------- | -------------------------------------------- |
@@ -77,9 +76,9 @@ Domain events ride on these hooks through the [`DomainEventTracker`](../packages
 
 | Property         | Behavior                                                                                                         |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Rollback         | Any throw rolls back the writes and the outbox rows; nothing is published                                       |
+| Rollback         | An `Err` result or any throw rolls back the writes and the outbox rows; nothing is published; an `Err` is returned and a throw propagates |
 | Nesting          | A nested `run` joins the outer one (its options are ignored); events go out once, after the outermost commit    |
-| Savepoints       | None: an outer `run` that catches an inner throw commits the inner writes, and their events with them           |
+| Savepoints       | None: an outer `run` that catches an inner `Err` or throw commits the inner writes, and their events with them  |
 | No transaction   | Saving an aggregate that has events outside a transaction throws before writing                                  |
 | Broadcast errors | Logged; the committed write stands                                                                               |
 | Options          | `isolationLevel` (default `read committed`), `statementTimeoutMs`, `heavy` (uses `DB_HEAVY_STATEMENT_TIMEOUT_MS`) |
@@ -93,8 +92,8 @@ call `track` in every method that persists it; a conditional write tracks only w
 
 Domain guards are checked against the state that was read. Two requests can read the same `open` todo, so the
 todo repository writes with a conditional update ([`updateIfStatus`](../packages/todo/src/adapters/todo.repository.ts)):
-the row changes only if its status is still the one that was read. The losing request throws
-`TodoModifiedConcurrentlyError` (409) and rolls back. Concurrent sign-ups with the same email are rejected by the
+the row changes only if its status is still the one that was read. The losing request returns
+`Err(TodoModifiedConcurrentlyError)` (409) and rolls back. Concurrent sign-ups with the same email are rejected by the
 unique index (`EmailAlreadyRegisteredError`, 409). There is no generic version column.
 
 ## Domain events
@@ -169,7 +168,7 @@ sequenceDiagram
 | [Workers](../packages/common/src/events/outbox-workers.ts)                                         | One per outbox subscription, registered by `registerJobs()`                                                           |
 | Unknown events                                                                                   | A row whose event has no outbox subscription in this process (rolling deploy) stays in the outbox and is retried        |
 | Redis down                                                                                       | The relay's producer has no offline queue: the enqueue fails, the row stays, and the relay retries after 1 s          |
-| Failures                                                                                         | A non-retryable `DomainError` fails the job permanently; other errors retry; exhausted jobs stay in the failed set   |
+| Failures                                                                                         | The job handler returns `Result`: a non-retryable `Err(DomainError)` fails the job permanently; a retryable `Err` or thrown exception retries; exhausted jobs stay in the failed set |
 
 Rows exist only until BullMQ accepts the jobs; there is no cleanup job. Renaming an outbox subscription starts a new,
 empty queue: drain the old one first.

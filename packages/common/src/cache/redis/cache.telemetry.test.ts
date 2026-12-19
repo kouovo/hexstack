@@ -2,10 +2,11 @@ import { context, metrics, SpanStatusCode, trace } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { AggregationTemporality, MeterProvider, MetricReader } from "@opentelemetry/sdk-metrics";
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
+import { Result } from "better-result";
 import Keyv from "keyv";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 
-import { NotFoundException } from "../../errors/common.errors";
+import { NotFoundError } from "../../errors/common.errors";
 import { resetCacheInstruments } from "./cache.telemetry";
 import { KeyvCacheAdapter } from "./keyv-cache.adapter";
 
@@ -48,10 +49,11 @@ async function points(name: string) {
   return (metric?.dataPoints ?? []).map((p) => ({ attributes: p.attributes, value: p.value }));
 }
 
-const notFound = async () => {
-  throw new NotFoundException("gone");
+const notFound = async () => Result.err(new NotFoundError("gone"));
+const slow = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  return Result.ok("v");
 };
-const slow = () => new Promise<string>((resolve) => setTimeout(() => resolve("v"), 20));
 
 const requests = async () =>
   Object.fromEntries(
@@ -60,8 +62,8 @@ const requests = async () =>
 
 test("counts miss then hit per statsType and times the loader", async () => {
   const cache = new KeyvCacheAdapter(new Keyv());
-  await cache.getOrSet("k", async () => "v", 60, { statsType: "users" });
-  await cache.getOrSet("k", async () => "v", 60, { statsType: "users" });
+  await cache.getOrSet("k", async () => Result.ok("v"), 60, { statsType: "users" });
+  await cache.getOrSet("k", async () => Result.ok("v"), 60, { statsType: "users" });
 
   expect(await requests()).toEqual({ "users:miss": 1, "users:hit": 1 });
   const [load] = await points("app.cache.load.duration");
@@ -71,8 +73,8 @@ test("counts miss then hit per statsType and times the loader", async () => {
 
 test("negative entries count as empty, and a concurrent locked miss as coalesced", async () => {
   const cache = new KeyvCacheAdapter(new Keyv());
-  await expect(cache.getOrSet("ghost", notFound, 60, { statsType: "t" })).rejects.toThrow("gone");
-  await expect(cache.getOrSet("ghost", notFound, 60, { statsType: "t" })).rejects.toThrow("gone");
+  expect((await cache.getOrSet("ghost", notFound, 60, { statsType: "t" })).status).toBe("error");
+  expect((await cache.getOrSet("ghost", notFound, 60, { statsType: "t" })).status).toBe("error");
 
   await Promise.all([
     cache.getOrSet("hot", slow, 60, { statsType: "t", lock: true }),
@@ -88,7 +90,7 @@ test("version store failure is a bypass, not a crash", async () => {
   const versions = { get: async () => Promise.reject(new Error("down")), incr: async () => 1 };
   const cache = new KeyvCacheAdapter(new Keyv(), versions);
 
-  await expect(cache.getOrSetVersioned("todos", async () => "v", 60, { statsType: "list" })).resolves.toBe("v");
+  await expect(cache.getOrSetVersioned("todos", async () => Result.ok("v"), 60, { statsType: "list" })).resolves.toEqual(Result.ok("v"));
   expect(await requests()).toEqual({ "list:bypass": 1 });
   expect((await points("app.cache.errors"))[0]?.attributes).toEqual({ "cache.operation": "version", "error.type": "Error" });
 });
@@ -103,11 +105,16 @@ test("bumpVersion counts invalidations per namespace", async () => {
 test("a read-through span wraps the loader and records the outcome", async () => {
   const cache = new KeyvCacheAdapter(new Keyv());
   const tracer = trace.getTracer("test");
-  await cache.getOrSetVersioned("todos", async () => tracer.startActiveSpan("db.query", async (s) => (s.end(), "rows")), 60, {
-    statsType: "list",
-    queryKey: "q",
-    lock: true,
-  });
+  await cache.getOrSetVersioned(
+    "todos",
+    async () => Result.ok(await tracer.startActiveSpan("db.query", async (s) => (s.end(), "rows"))),
+    60,
+    {
+      statsType: "list",
+      queryKey: "q",
+      lock: true,
+    },
+  );
 
   const finished = spans.getFinishedSpans();
   const cacheSpan = finished.find((s) => s.name === "cache.get_or_set list");
@@ -121,17 +128,11 @@ test("a read-through span wraps the loader and records the outcome", async () =>
   expect(dbSpan?.parentSpanContext?.spanId).toBe(cacheSpan?.spanContext().spanId);
 });
 
-test("a replayed NotFoundException does not fail the span; a loader crash does", async () => {
+test("a replayed NotFoundError does not fail the span; a loader crash does", async () => {
   const cache = new KeyvCacheAdapter(new Keyv());
-  await expect(
-    cache.getOrSet(
-      "ghost",
-      async () => {
-        throw new NotFoundException("gone");
-      },
-      60,
-    ),
-  ).rejects.toThrow();
+  await expect(cache.getOrSet("ghost", async () => Result.err(new NotFoundError("gone")), 60)).resolves.toMatchObject({
+    status: "error",
+  });
   await expect(
     cache.getOrSet(
       "boom",

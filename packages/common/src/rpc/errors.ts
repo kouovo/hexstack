@@ -1,5 +1,7 @@
 import { ORPCError } from "@orpc/server";
+import { Result } from "better-result";
 
+import type { DomainError } from "../ddd/domain-error";
 import { HTTP_STATUS } from "../errors/public-error";
 import { resolvePublicErrorCatalog } from "../errors/public-error-catalog";
 import { createLogger } from "../logger";
@@ -45,4 +47,10 @@ export async function handleRpcErrors<T>(callback: () => Promise<T>): Promise<T>
       cause: error,
     });
   }
+}
+
+/** Unwraps a Result at the RPC boundary; an Err is reported by {@link handleRpcErrors} through the public catalog. */
+export function reportRpcResult<T, E extends DomainError>(result: Result<T, E>): T {
+  if (Result.isError(result)) throw result.error;
+  return result.value;
 }

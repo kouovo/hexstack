@@ -11,22 +11,29 @@ export function getRedisUrl(): string {
   return url;
 }
 
+/** Parses REDIS_URL into ioredis options; the URL path is the database index (default 0). */
 export function getRedisOptions(): RedisOptions {
   return parseRedisUrl(getRedisUrl());
 }
 
-function parseRedisUrl(url: string): RedisOptions {
-  const u = new URL(url);
-  const dbRaw = u.pathname.length > 1 ? u.pathname.slice(1) : "0";
-  const db = Number(dbRaw);
+/**
+ * Parses a `redis://` or `rediss://` URL into ioredis options.
+ * The optional path is the database index (a non-negative integer); anything else is a configuration error.
+ */
+export function parseRedisUrl(url: string): RedisOptions {
+  const parsed = new URL(url);
+  const dbRaw = parsed.pathname.length > 1 ? parsed.pathname.slice(1) : "0";
+  if (!/^\d+$/.test(dbRaw)) {
+    throw new Error(`Invalid REDIS_URL: database path must be a non-negative integer, got "${parsed.pathname}"`);
+  }
   const opts: RedisOptions = {
-    host: u.hostname || undefined,
-    port: u.port ? Number(u.port) : 6379,
-    db: Number.isNaN(db) ? 0 : db,
-    username: u.username ? decodeURIComponent(u.username) : undefined,
-    password: u.password ? decodeURIComponent(u.password) : undefined,
+    host: parsed.hostname || undefined,
+    port: parsed.port ? Number(parsed.port) : 6379,
+    db: Number(dbRaw),
+    username: parsed.username ? decodeURIComponent(parsed.username) : undefined,
+    password: parsed.password ? decodeURIComponent(parsed.password) : undefined,
   };
-  if (u.protocol === "rediss:") {
+  if (parsed.protocol === "rediss:") {
     opts.tls = {};
   }
   return opts;

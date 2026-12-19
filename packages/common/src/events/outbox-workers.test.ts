@@ -1,4 +1,5 @@
 import { defineEvent } from "@millstream/cqrs";
+import { Result } from "better-result";
 import { expect, test, vi } from "vitest";
 
 import type { JobHandler } from "../queue/queue.port";
@@ -29,7 +30,9 @@ test("a worker parses the JSON payload with the event schema and passes the even
   const s = setup(subscribe(ThingDone, "thing.notify", OnThingDone));
   const at = new Date("2024-01-01T00:00:00.000Z");
 
-  await s.workers.get("thing.notify")!({ eventId: "event_1", correlationId: "corr_1", payload: { id: "t1", at: at.toISOString() } });
+  await expect(
+    s.workers.get("thing.notify")!({ eventId: "event_1", correlationId: "corr_1", payload: { id: "t1", at: at.toISOString() } }),
+  ).resolves.toEqual(Result.ok());
 
   expect(s.handler.handle).toHaveBeenCalledExactlyOnceWith({ id: "t1", at }, { id: "event_1", correlationId: "corr_1" });
 });

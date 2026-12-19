@@ -1,5 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import { Result } from "better-result";
+
+import type { z } from "../../zod";
 import type { ApplicationTransactionOptions, ApplicationTransactionPort, TransactionHook, TransactionHooks } from "../transaction.port";
 
 /**
@@ -13,24 +16,29 @@ export class FakeApplicationTransaction implements ApplicationTransactionPort {
 
   constructor(readonly log: string[] = []) {}
 
-  async run<T>(callback: () => Promise<T>, options?: ApplicationTransactionOptions): Promise<T> {
+  async run<T, E>(callback: () => Promise<Result<T, E>>, options?: ApplicationTransactionOptions): Promise<Result<T, E>> {
     if (this.active.getStore()) return callback();
     this.runs.push(options);
     const before: TransactionHook[] = [];
     const after: TransactionHook[] = [];
     const hooks: TransactionHooks = { beforeCommit: (hook) => void before.push(hook), afterCommit: (hook) => void after.push(hook) };
-    let result: T;
+    let result: Result<T, E>;
     try {
       result = await this.active.run(hooks, async () => {
-        const result = await callback();
+        const outcome = await callback();
+        if (Result.isError(outcome)) return outcome;
         for (let hook = before.shift(); hook; hook = before.shift()) await hook();
-        return result;
+        return outcome;
       });
-      this.log.push("commit");
     } catch (error) {
       this.log.push("rollback");
       throw error;
     }
+    if (Result.isError(result)) {
+      this.log.push("rollback");
+      return result;
+    }
+    this.log.push("commit");
     for (const hook of after)
       await Promise.resolve()
         .then(hook)
@@ -42,3 +50,11 @@ export class FakeApplicationTransaction implements ApplicationTransactionPort {
     return this.active.getStore();
   }
 }
+
+/**
+ * Wraps a command handler for tests the way the mediator calls it: the command schema validates and parses
+ * the raw input before the handler sees the typed payload.
+ */
+export const parsedHandler = <S extends z.ZodType, R>(schema: S, run: (payload: z.output<S>) => Promise<R>) => ({
+  execute: async (input: z.input<S>): Promise<R> => run(schema.parse(input)),
+});

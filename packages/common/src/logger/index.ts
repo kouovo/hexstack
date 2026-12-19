@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 
 import { isSpanContextValid, logs, SeverityNumber, trace } from "@opentelemetry/api";
-import type { DestinationStream, Logger, LoggerOptions, StreamEntry } from "pino";
+import type { DestinationStream, Logger as PinoLogger, LoggerOptions, StreamEntry } from "pino";
 import pino from "pino";
 
 const isDev = process.env.NODE_ENV !== "production";
@@ -60,7 +60,8 @@ type PinoLine = {
 /**
  * Converts a serialized pino line into an OpenTelemetry LogRecord (exported over OTLP by the SDK's log processor).
  * pino.multistream writes synchronously from the logging call, so `emit` runs in the caller's context and the SDK
- * attaches the active span. `err` maps to the semantic-convention `exception.*` attributes.
+ * attaches the active span. `err` maps to the semantic-convention `exception.*` attributes. Returns undefined for a
+ * line that is not valid JSON.
  */
 export function toOtelLogRecord(line: string) {
   let parsed: PinoLine;
@@ -94,7 +95,7 @@ const otelLogStream: DestinationStream = {
   },
 };
 
-function createRootLogger(): Logger {
+function createRootLogger(): PinoLogger {
   // Without OTel export keep the plain setup (single destination / pretty transport).
   if (!isOtelExportEnabled()) return pino(loggerOptions);
   // Streams accept everything (multistream defaults each to "info"); the logger's own level does the filtering.
@@ -107,9 +108,11 @@ function createRootLogger(): Logger {
 
 export const logger = createRootLogger();
 
-export type ILogger = Logger;
+/** Pino logger type used across the app; child loggers add a `module` field. */
+export type Logger = PinoLogger;
 
-export const createLogger = (module: string): ILogger => logger.child({ module });
+/** Child logger tagged with `module`; one per module so log lines identify their source. */
+export const createLogger = (module: string): Logger => logger.child({ module });
 
 /** `{ debug, info, error }(msg, fields)` loggers, e.g. millstream's `Logger`. */
 export interface FieldsLogger {
@@ -125,7 +128,8 @@ const toPinoFields = (extra?: Record<string, unknown>) => {
   return { ...rest, err: error };
 };
 
-export const toFieldsLogger = (target: ILogger): FieldsLogger => {
+/** Adapts the pino logger to millstream's `{ debug, info, error }(msg, fields)` shape. */
+export const toFieldsLogger = (target: Logger): FieldsLogger => {
   return {
     debug: (msg, extra) => target.debug(toPinoFields(extra), msg),
     info: (msg, extra) => target.info(toPinoFields(extra), msg),

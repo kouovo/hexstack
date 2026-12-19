@@ -1,4 +1,5 @@
 import { parseEvent } from "@millstream/cqrs";
+import { Result } from "better-result";
 
 import type { JobDispatcher } from "../queue/queue.port";
 import { z } from "../zod";
@@ -28,6 +29,7 @@ export function registerOutboxWorkers(
     dispatcher.registerJob(name, async (data) => {
       const { eventId, correlationId, payload } = outboxJobDataSchema.parse(data);
       await instance.handle(await parseEvent(event, payload), { id: eventId, correlationId });
+      return Result.ok();
     });
   }
 }

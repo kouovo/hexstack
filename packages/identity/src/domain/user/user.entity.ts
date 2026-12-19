@@ -1,14 +1,13 @@
-import { AggregateRoot, type IEntityState } from "@app/common/ddd";
+import { AggregateRoot, type EntityState } from "@app/common/ddd";
 
 import { UserRoleChangedEvent } from "./events/user-role-changed.event";
 import { UserSignedUpEvent } from "./events/user-signed-up.event";
 import type { PasswordHash } from "./password-hash.value-object";
-import type { UserSpecification } from "./specs/user.specification";
 import type { UserEmail } from "./user-email.value-object";
 import { UserId } from "./user-id.value-object";
 import { UserRole } from "./user-role.value-object";
 
-export interface IUserState extends IEntityState<UserId> {
+export interface UserState extends EntityState<UserId> {
   email: UserEmail;
   /** Never leaves the server. */
   passwordHash: PasswordHash;
@@ -17,7 +16,7 @@ export interface IUserState extends IEntityState<UserId> {
   updatedAt: Date;
 }
 
-export class UserEntity extends AggregateRoot<IUserState> {
+export class UserEntity extends AggregateRoot<UserState> {
   get email(): UserEmail {
     return this.state.email;
   }
@@ -38,20 +37,21 @@ export class UserEntity extends AggregateRoot<IUserState> {
     return this.state.updatedAt;
   }
 
-  /** Email and password hash have no default: pass UserEmailSpecification and UserPasswordHashSpecification. */
-  static signUp(spec: UserSpecification, at = new Date()): UserEntity {
-    const state = spec.create({
+  /** Creates a member account; the caller supplies the parsed email and hashed password. */
+  static signUp(email: UserEmail, passwordHash: PasswordHash, at = new Date()): UserEntity {
+    const user = new UserEntity({
       id: UserId.generate(),
+      email,
+      passwordHash,
       role: UserRole.default(),
       createdAt: at,
       updatedAt: at,
-    } as IUserState);
-    const user = new UserEntity(state);
+    });
     user.addDomainEvent(UserSignedUpEvent, { userId: user.id.value, email: user.email.value });
     return user;
   }
 
-  static rehydrate(state: IUserState): UserEntity {
+  static rehydrate(state: UserState): UserEntity {
     return new UserEntity({ ...state });
   }
 

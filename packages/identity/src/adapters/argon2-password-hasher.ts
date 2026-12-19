@@ -24,7 +24,7 @@ export class Argon2PasswordHasher implements PasswordHasher {
     const salt = randomBytes(ARGON2_PARAMS.saltLength);
     const { memory, passes, parallelism, tagLength } = ARGON2_PARAMS;
     const tag = await argon2Async("argon2id", { message: password.reveal(), nonce: salt, memory, passes, parallelism, tagLength });
-    return PasswordHash.create(`$argon2id$v=19$m=${memory},t=${passes},p=${parallelism}$${b64(salt)}$${b64(tag)}`);
+    return PasswordHash.rehydrate(`$argon2id$v=19$m=${memory},t=${passes},p=${parallelism}$${b64(salt)}$${b64(tag)}`);
   }
 
   async verify(hash: PasswordHash, candidate: string): Promise<boolean> {

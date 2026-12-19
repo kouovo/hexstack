@@ -1,10 +1,14 @@
+import { Result } from "better-result";
+
 import { inject } from "../di";
 import {
-  ObjectKeyInvalidError,
   ObjectContentTypeInvalidError,
+  ObjectKeyInvalidError,
   ObjectMetadataInvalidError,
-  SignedObjectUrlMethodInvalidError,
+  type ObjectStorageError,
   SignedObjectUrlExpiryInvalidError,
+  SignedObjectUrlMethodInvalidError,
+  type StorageError,
 } from "./storage.errors";
 
 // Matches Kouo's storage contract; no SDK types or product-specific file/tenant model.
@@ -17,7 +21,8 @@ export type StoredObject = {
   contentType?: string;
   etag?: string;
   metadata?: ObjectStorageMetadata;
-  size?: number;
+  /** Object size in bytes. */
+  sizeBytes?: number;
 };
 export type ObjectMetadata = StoredObject & { lastModified?: Date };
 export type GetObjectInput = { key: string };
@@ -31,34 +36,39 @@ export type SignedObjectUrl = { url: string; method: SignedObjectUrlMethod; expi
 
 /** Private storage primitives, NOT authorization. Authorize keys in a use case before calling this port. */
 export interface ObjectStoragePort {
-  createSignedObjectUrl(input: CreateSignedObjectUrlInput): Promise<SignedObjectUrl>;
-  deleteObject(input: DeleteObjectInput): Promise<void>;
-  getObject(input: GetObjectInput): Promise<GetObjectResp>;
-  headObject(input: GetObjectInput): Promise<ObjectMetadata>;
-  putObject(input: PutObjectInput): Promise<StoredObject>;
+  createSignedObjectUrl(input: CreateSignedObjectUrlInput): Promise<Result<SignedObjectUrl, ObjectStorageError>>;
+  deleteObject(input: DeleteObjectInput): Promise<Result<void, ObjectStorageError>>;
+  getObject(input: GetObjectInput): Promise<Result<GetObjectResp, ObjectStorageError>>;
+  headObject(input: GetObjectInput): Promise<Result<ObjectMetadata, ObjectStorageError>>;
+  putObject(input: PutObjectInput): Promise<Result<StoredObject, ObjectStorageError>>;
 }
 
 export const OBJECT_STORAGE_PORT = Symbol.for("OBJECT_STORAGE_PORT");
 export const injectObjectStorage = () => inject(OBJECT_STORAGE_PORT);
 
 /** Portable relative keys. Reject traversal/ambiguous URL paths consistently for both drivers. */
-export function assertObjectKey(key: string): void {
+export function parseObjectKey(key: string): Result<string, ObjectKeyInvalidError> {
   if (
     !key ||
     key.length > 1024 ||
     !/^[A-Za-z0-9._/-]+$/.test(key) ||
     key.split("/").some((part) => !part || part === "." || part === "..")
   ) {
-    throw new ObjectKeyInvalidError(key);
+    return Result.err(new ObjectKeyInvalidError(key));
   }
+  return Result.ok(key);
 }
 
-export function assertObjectHeaders(input: { contentType?: string; metadata?: ObjectStorageMetadata }): void {
+/** Rejects content types and metadata headers outside the portable header-safe subset (max 8 KiB metadata). */
+export function parseObjectHeaders(input: {
+  contentType?: string;
+  metadata?: ObjectStorageMetadata;
+}): Result<void, ObjectContentTypeInvalidError | ObjectMetadataInvalidError> {
   if (
     input.contentType !== undefined &&
     (input.contentType.length > 255 || !/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:;[ -~]+)?$/.test(input.contentType))
   ) {
-    throw new ObjectContentTypeInvalidError(input.contentType);
+    return Result.err(new ObjectContentTypeInvalidError(input.contentType));
   }
   const entries = Object.entries(input.metadata ?? {});
   if (
@@ -70,21 +80,31 @@ export function assertObjectHeaders(input: { contentType?: string; metadata?: Ob
         typeof value !== "string" ||
         !/^[\x20-\x7E]*$/.test(value),
     )
-  )
-    throw new ObjectMetadataInvalidError("invalid-entry");
-  if (JSON.stringify(input.metadata ?? {}).length > 8192) throw new ObjectMetadataInvalidError("too-large");
+  ) {
+    return Result.err(new ObjectMetadataInvalidError("invalid-entry"));
+  }
+  if (JSON.stringify(input.metadata ?? {}).length > 8192) return Result.err(new ObjectMetadataInvalidError("too-large"));
+  return Result.ok();
 }
 
-export function assertSignedObjectUrlInput(input: CreateSignedObjectUrlInput): void {
-  assertObjectKey(input.key);
-  assertObjectHeaders(input);
-  assertSignedObjectUrlOptions(input.method, input.expiresInSeconds);
+/** Validates every input field of {@link ObjectStoragePort.createSignedObjectUrl}. */
+export function parseSignedObjectUrlInput(input: CreateSignedObjectUrlInput): Result<void, StorageError> {
+  return Result.gen(function* () {
+    yield* parseObjectKey(input.key);
+    yield* parseObjectHeaders(input);
+    yield* parseSignedObjectUrlOptions(input.method, input.expiresInSeconds);
+    return Result.ok();
+  });
 }
 
 /** Also used by CLI before resolving a provider. */
-export function assertSignedObjectUrlOptions(method: string, expiresInSeconds: number): asserts method is SignedObjectUrlMethod {
-  if (method !== "GET" && method !== "PUT") throw new SignedObjectUrlMethodInvalidError(method);
+export function parseSignedObjectUrlOptions(
+  method: string,
+  expiresInSeconds: number,
+): Result<SignedObjectUrlMethod, SignedObjectUrlMethodInvalidError | SignedObjectUrlExpiryInvalidError> {
+  if (method !== "GET" && method !== "PUT") return Result.err(new SignedObjectUrlMethodInvalidError(method));
   if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 1 || expiresInSeconds > 3600) {
-    throw new SignedObjectUrlExpiryInvalidError(expiresInSeconds);
+    return Result.err(new SignedObjectUrlExpiryInvalidError(expiresInSeconds));
   }
+  return Result.ok(method);
 }

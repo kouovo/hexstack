@@ -1,12 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import { Result } from "better-result";
 import type { IsolationLevel, Kysely, Transaction as KyselyTransaction } from "kysely";
 import { sql } from "kysely";
 
 import type { TransactionHook, TransactionHooks } from "../cqrs/transaction.port";
 import { container, inject, singleton } from "../di";
 import { createLogger } from "../logger";
-import type { ISqlQueryBuilder } from "./kysely";
+import type { SqlQueryBuilder } from "./kysely";
 import { injectSqlQueryBuilder } from "./query-builder";
 
 export type DatabaseTransaction<DB = any> = KyselyTransaction<DB>;
@@ -29,6 +30,7 @@ export interface TransactionOptions {
 export const TRANSACTION_SCOPE_STORAGE = Symbol.for("TRANSACTION_SCOPE_STORAGE");
 export const injectTransactionScopeStorage = () => inject(TRANSACTION_SCOPE_STORAGE);
 
+/** Registers the AsyncLocalStorage that holds the ambient transaction scope. */
 export function registerTransactionScopeStorage() {
   if (!container.isRegistered(TRANSACTION_SCOPE_STORAGE)) {
     container.register(TRANSACTION_SCOPE_STORAGE, {
@@ -37,8 +39,9 @@ export function registerTransactionScopeStorage() {
   }
 }
 
-export interface ITransactionManager {
-  withTransaction: <T = any>(callback: () => Promise<T>, options?: TransactionOptions) => Promise<T>;
+/** Ambient transaction scope: joins the active transaction or opens a new one; reads go through getExecutor. */
+export interface TransactionManager {
+  withTransaction: <T, E>(callback: () => Promise<Result<T, E>>, options?: TransactionOptions) => Promise<Result<T, E>>;
   getExecutor: <DB = any>() => TransactionExecutor<DB>;
   getUntypedExecutor: () => UntypedTransactionExecutor;
   /** Hooks of the active transaction; undefined outside one. */
@@ -48,15 +51,17 @@ export interface ITransactionManager {
 export const TRANSACTION_MANAGER = Symbol.for("TRANSACTION_MANAGER");
 export const injectTransactionManager = () => inject(TRANSACTION_MANAGER);
 
+/** Registers the transaction scope storage and the {@link KyselyTransactionManager} singleton. */
 export function registerTransactionManager() {
   registerTransactionScopeStorage();
   if (!container.isRegistered(TRANSACTION_MANAGER)) {
-    container.register<ITransactionManager>(TRANSACTION_MANAGER, {
-      useClass: TransactionManager,
+    container.register<TransactionManager>(TRANSACTION_MANAGER, {
+      useClass: KyselyTransactionManager,
     });
   }
 }
 
+/** Validates a statement timeout in milliseconds (positive, finite) and formats it for `set_config`. */
 export function formatStatementTimeout(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) {
     throw new Error(`statementTimeoutMs must be a positive number, got ${ms}`);
@@ -76,16 +81,23 @@ async function runAfterCommit(hooks: readonly TransactionHook[]): Promise<void> 
   }
 }
 
+/** Carries an Err out through Kysely's rollback path without losing the typed error. */
+class TransactionRollback extends Error {
+  constructor(readonly result: Result<unknown, unknown>) {
+    super("Transaction rolled back");
+  }
+}
+
 @singleton()
-export class TransactionManager implements ITransactionManager {
+export class KyselyTransactionManager implements TransactionManager {
   constructor(
     @injectTransactionScopeStorage()
     private readonly scopeStorage: AsyncLocalStorage<TransactionScope>,
     @injectSqlQueryBuilder()
-    private readonly queryBuilder: ISqlQueryBuilder,
+    private readonly queryBuilder: SqlQueryBuilder,
   ) {}
 
-  async withTransaction<T = any>(callback: () => Promise<T>, options: TransactionOptions = {}): Promise<T> {
+  async withTransaction<T, E>(callback: () => Promise<Result<T, E>>, options: TransactionOptions = {}): Promise<Result<T, E>> {
     if (this.currentTransaction) {
       return callback();
     }
@@ -102,18 +114,27 @@ export class TransactionManager implements ITransactionManager {
       afterCommit: (hook) => void after.push(hook),
     };
 
-    const result = await transactionBuilder.execute(async (transaction) => {
-      if (options.statementTimeoutMs !== undefined && options.statementTimeoutMs > 0) {
-        // set_config(..., is_local=true) ≡ SET LOCAL; parameterized, no string concat of SQL.
-        await sql`select set_config('statement_timeout', ${formatStatementTimeout(options.statementTimeoutMs)}, true)`.execute(transaction);
-      }
+    let result: Result<T, E>;
+    try {
+      result = await transactionBuilder.execute(async (transaction) => {
+        if (options.statementTimeoutMs !== undefined && options.statementTimeoutMs > 0) {
+          // set_config(..., is_local=true) ≡ SET LOCAL; parameterized, no string concat of SQL.
+          await sql`select set_config('statement_timeout', ${formatStatementTimeout(options.statementTimeoutMs)}, true)`.execute(
+            transaction,
+          );
+        }
 
-      return this.scopeStorage.run({ transaction, hooks }, async () => {
-        const result = await callback();
-        for (let hook = before.shift(); hook; hook = before.shift()) await hook();
-        return result;
+        return this.scopeStorage.run({ transaction, hooks }, async () => {
+          const outcome = await callback();
+          if (Result.isError(outcome)) throw new TransactionRollback(outcome);
+          for (let hook = before.shift(); hook; hook = before.shift()) await hook();
+          return outcome;
+        });
       });
-    });
+    } catch (error) {
+      if (error instanceof TransactionRollback) return error.result as Result<T, E>;
+      throw error;
+    }
     // The scope is gone: an after-commit hook that writes runs on the pool, not in the committed transaction.
     await runAfterCommit(after);
     return result;

@@ -11,6 +11,9 @@ import { type ResolveHandler, subscriptionHandler } from "./subscription-handler
 const IN_PROCESS_TOPIC = "in-process-domain-events";
 const topic = () => IN_PROCESS_TOPIC;
 
+// Bound on in-flight handler calls per process: a burst of events must not spawn unbounded parallel work.
+const MAX_CONCURRENT_HANDLER_CALLS = 32;
+
 // Handlers see the async context `router.run()` started in; run it in the module-load one (no request, no transaction).
 const rootContext = AsyncLocalStorage.snapshot();
 
@@ -20,12 +23,13 @@ export interface InProcessEventBus {
 }
 
 /**
- * Best effort and unordered: handlers run in parallel, with each other and with themselves. `publishMany` resolves
- * once every handler is done (cache invalidation relies on it). Handlers get no request context or transaction.
+ * Best effort and unordered: handlers run in parallel (at most 32 at once),
+ * with each other and with themselves. `publishMany` resolves once every handler is done (cache invalidation
+ * relies on it). Handlers get no request context or transaction.
  */
 export function createInProcessEventBus(subscriptions: readonly EventSubscription[], resolve: ResolveHandler): InProcessEventBus {
   const logger = createLogger("in-process-events");
-  const pubsub = new MemoryPubSub({ blockPublishUntilSubscriberAck: true, concurrency: Infinity });
+  const pubsub = new MemoryPubSub({ blockPublishUntilSubscriberAck: true, concurrency: MAX_CONCURRENT_HANDLER_CALLS });
   const router = new Router({ logger: toFieldsLogger(logger) });
   const processor = new EventProcessor({
     router,
@@ -38,7 +42,9 @@ export function createInProcessEventBus(subscriptions: readonly EventSubscriptio
     ],
   });
   for (const subscription of subscriptions)
-    processor.on(subscription.event, subscription.name, subscriptionHandler(subscription, resolve), { concurrency: Infinity });
+    processor.on(subscription.event, subscription.name, subscriptionHandler(subscription, resolve), {
+      concurrency: MAX_CONCURRENT_HANDLER_CALLS,
+    });
   // Without router plugins, run() subscribes every handler synchronously: nothing published after this is missed.
   void rootContext(() => router.run()).catch((error: unknown) => logger.error({ err: error }, "in-process event router stopped"));
 

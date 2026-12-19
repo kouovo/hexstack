@@ -1,38 +1,44 @@
 import { type ApplicationTransactionPort, injectApplicationTransaction } from "@app/common/cqrs";
-import { defineCommand, type IRequestHandler, type RequestPayload } from "@app/common/cqrs";
+import { defineCommand, type RequestHandler, type RequestPayload } from "@app/common/cqrs";
 import { singleton } from "@app/common/di";
 import { z } from "@app/common/zod";
+import { Result } from "better-result";
 
-import { type ITodoRepository, injectTodoRepo } from "../../adapters/todo.repository";
-import { TodoTitleSpecification } from "../../domain/todo/specs/todo-title.specification";
+import { type TodoRepository, injectTodoRepo } from "../../adapters/todo.repository";
 import { TodoTitle, todoTitleSchema } from "../../domain/todo/todo-title.value-object";
 import { TodoEntity } from "../../domain/todo/todo.entity";
-import type { ITodoDTO } from "../todo.dto";
+import type { TodoDTO } from "../todo.dto";
 import { toTodoDTO } from "../todo.mapper";
 
-export const createTodoCommand = z.object({
+/** Wire schema used by the RPC port. */
+export const createTodoInput = z.object({
   title: todoTitleSchema,
 });
 
-export type ICreateTodoCommand = z.infer<typeof createTodoCommand>;
+/** Parsed command payload: the title value object comes straight from the input schema. */
+export const createTodoCommand = createTodoInput.transform((input) => ({
+  title: TodoTitle.rehydrate(input.title),
+}));
 
-export const CreateTodoCommand = defineCommand("todo.create", createTodoCommand).returns<ITodoDTO>();
+/** Creates a new open todo. */
+export const CreateTodoCommand = defineCommand("todo.create", createTodoCommand).returns<Result<TodoDTO, never>>();
 export type CreateTodoCommand = RequestPayload<typeof CreateTodoCommand>;
 
 @singleton()
-export class CreateTodoCommandHandler implements IRequestHandler<typeof CreateTodoCommand> {
+export class CreateTodoCommandHandler implements RequestHandler<typeof CreateTodoCommand> {
   constructor(
-    @injectTodoRepo() private readonly todoRepo: ITodoRepository,
+    @injectTodoRepo() private readonly todoRepo: TodoRepository,
     @injectApplicationTransaction() private readonly transaction: ApplicationTransactionPort,
   ) {}
 
-  async execute(command: CreateTodoCommand): Promise<ITodoDTO> {
-    const todo = TodoEntity.create(new TodoTitleSpecification(TodoTitle.create(command.title)));
+  async execute(command: CreateTodoCommand): Promise<Result<TodoDTO, never>> {
+    const todo = TodoEntity.create(command.title);
 
-    await this.transaction.run(async () => {
+    const result = await this.transaction.run(async () => {
       await this.todoRepo.insert(todo);
+      return Result.ok(todo);
     });
 
-    return toTodoDTO(todo);
+    return result.map(toTodoDTO);
   }
 }

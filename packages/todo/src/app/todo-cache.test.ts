@@ -1,20 +1,26 @@
 import { uncached } from "@app/common/cache/testing";
 import { DomainEventTracker } from "@app/common/cqrs";
-import { FakeApplicationTransaction } from "@app/common/cqrs/testing";
+import { FakeApplicationTransaction, parsedHandler } from "@app/common/cqrs/testing";
 import { createInProcessEventBus } from "@app/common/events";
 import { outboxEventNames } from "@app/common/events";
+import { Result } from "better-result";
 import { expect, test, vi } from "vitest";
 
-import type { ITodoRepository } from "../adapters/todo.repository";
+import type { TodoRepository } from "../adapters/todo.repository";
 import type { TodoEntity } from "../domain/todo/todo.entity";
 import { TODO_SUBSCRIPTIONS } from "../ports/events";
-import { ArchiveTodoCommandHandler } from "./command/archive-todo.command";
-import { CompleteTodoCommandHandler } from "./command/complete-todo.command";
-import { CreateTodoCommandHandler } from "./command/create-todo.command";
+import { ArchiveTodoCommandHandler, archiveTodoCommand } from "./command/archive-todo.command";
+import { CompleteTodoCommandHandler, completeTodoCommand } from "./command/complete-todo.command";
+import { CreateTodoCommandHandler, createTodoCommand } from "./command/create-todo.command";
 import { NotifyTodoCompletedEventHandler } from "./event/notify-todo-completed-event.handler";
 import { TODO_LIST_CACHE_NAMESPACE, TodoListCacheInvalidationHandler } from "./event/todo-list-cache-invalidation.handler";
-import { ListTodosQueryHandler } from "./query/list-todos.query";
+import { ListTodosQueryHandler, listTodosQuery } from "./query/list-todos.query";
 import { todoListQueryKey } from "./todo-list-cache-key";
+
+const ok = <T, E>(result: Result<T, E>): T => {
+  if (Result.isError(result)) throw result.error;
+  return result.value;
+};
 
 function setup() {
   const cache = uncached();
@@ -33,7 +39,7 @@ function setup() {
   const { bus } = createInProcessEventBus(subscriptions, () => invalidation as never);
   const events = new DomainEventTracker(transaction, outbox, bus, outboxEventNames(TODO_SUBSCRIPTIONS));
 
-  const repo: ITodoRepository = {
+  const repo: TodoRepository = {
     insert: async (todo) => {
       events.track(todo);
       rows.set(todo.id.value, todo);
@@ -48,56 +54,61 @@ function setup() {
     },
   };
 
+  const create = new CreateTodoCommandHandler(repo, transaction);
+  const complete = new CompleteTodoCommandHandler(repo, transaction);
+  const archive = new ArchiveTodoCommandHandler(repo, transaction);
+  const list = new ListTodosQueryHandler(repo, cache);
   return {
     cache,
     invalidate,
     remember,
     order,
     outbox,
-    create: new CreateTodoCommandHandler(repo, transaction),
-    complete: new CompleteTodoCommandHandler(repo, transaction),
-    archive: new ArchiveTodoCommandHandler(repo, transaction),
-    list: new ListTodosQueryHandler(repo, cache),
+    create: parsedHandler(createTodoCommand, (input) => create.execute(input)),
+    complete: parsedHandler(completeTodoCommand, (input) => complete.execute(input)),
+    archive: parsedHandler(archiveTodoCommand, (input) => archive.execute(input)),
+    list: parsedHandler(listTodosQuery, (input) => list.execute(input)),
     notify: new NotifyTodoCompletedEventHandler(repo, cache),
   };
 }
 
 test("all todo writes bump the shared list namespace, only after commit", async () => {
   const s = setup();
-  const todo = await s.create.execute({ title: "cached" });
-  await s.complete.execute({ todoId: todo.id });
-  await s.archive.execute({ todoId: todo.id });
+  const todo = ok(await s.create.execute({ title: "cached" }));
+  ok(await s.complete.execute({ todoId: todo.id }));
+  ok(await s.archive.execute({ todoId: todo.id }));
   expect(s.order).toEqual(["commit", "invalidate", "commit", "invalidate", "commit", "invalidate"]);
   expect(s.invalidate.mock.calls).toEqual([[TODO_LIST_CACHE_NAMESPACE], [TODO_LIST_CACHE_NAMESPACE], [TODO_LIST_CACHE_NAMESPACE]]);
 });
 
 test("a failed transaction does not invalidate; a failing invalidation cannot fail a committed write", async () => {
   const s = setup();
-  const todo = await s.create.execute({ title: "rollback" });
+  const todo = ok(await s.create.execute({ title: "rollback" }));
   s.invalidate.mockClear();
   // TodoCompletedEvent is durable, so completing writes the outbox inside the transaction; make that fail.
   s.outbox.publishMany.mockRejectedValueOnce(new Error("outbox failed"));
   await expect(s.complete.execute({ todoId: todo.id })).rejects.toThrow("outbox failed");
   expect(s.invalidate).not.toHaveBeenCalled();
   s.invalidate.mockRejectedValueOnce(new Error("cache failed"));
-  await expect(s.create.execute({ title: "committed" })).resolves.toMatchObject({ title: "committed" });
+  expect(ok(await s.create.execute({ title: "committed" }))).toMatchObject({ title: "committed" });
 });
 
-test("a thrown domain error commits nothing, so it does not invalidate the cache", async () => {
+test("a domain Err result commits nothing, so it does not invalidate the cache", async () => {
   const s = setup();
-  const todo = await s.create.execute({ title: "archive twice" });
-  await s.archive.execute({ todoId: todo.id });
+  const todo = ok(await s.create.execute({ title: "archive twice" }));
+  ok(await s.archive.execute({ todoId: todo.id }));
   s.invalidate.mockClear();
-  await expect(s.archive.execute({ todoId: todo.id })).rejects.toMatchObject({
-    _tag: "TodoTransitionNotAllowedError",
+  expect(await s.archive.execute({ todoId: todo.id })).toMatchObject({
+    status: "error",
+    error: { _tag: "TodoTransitionNotAllowedError" },
   });
   expect(s.invalidate).not.toHaveBeenCalled();
 });
 
 test("list reads are versioned, locked, labelled and keyed by every filter/limit; cached values are DTOs", async () => {
   const s = setup();
-  await s.create.execute({ title: "one" });
-  expect(await s.list.execute({ status: "open", limit: 5 })).toEqual([
+  ok(await s.create.execute({ title: "one" }));
+  expect(ok(await s.list.execute({ status: "open", limit: 5 }))).toEqual([
     expect.objectContaining({ title: "one", status: "open", createdAt: expect.any(String) }),
   ]);
   expect(s.remember).toHaveBeenCalledWith(TODO_LIST_CACHE_NAMESPACE, expect.any(Function), expect.any(Number), {

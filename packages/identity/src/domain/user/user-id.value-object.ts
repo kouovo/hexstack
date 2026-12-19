@@ -1,5 +1,6 @@
 import { generateId, IdentifierValue } from "@app/common/ddd";
 import { z } from "@app/common/zod";
+import { Result } from "better-result";
 
 import { UserIdRequiredError } from "./user.errors";
 
@@ -13,10 +14,9 @@ export class UserId extends IdentifierValue {
     super(value);
   }
 
-  static create(value: string): UserId {
+  static create(value: string): Result<UserId, UserIdRequiredError> {
     const result = userIdSchema.safeParse(value);
-    if (!result.success) throw new UserIdRequiredError();
-    return new UserId(result.data);
+    return result.success ? Result.ok(new UserId(result.data)) : Result.err(new UserIdRequiredError());
   }
 
   static generate(): UserId {

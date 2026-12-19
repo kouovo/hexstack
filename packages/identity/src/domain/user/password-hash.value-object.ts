@@ -1,4 +1,5 @@
 import { ValueObject } from "@app/common/ddd";
+import { Result } from "better-result";
 
 import { PasswordHashInvalidError } from "./user.errors";
 
@@ -8,9 +9,8 @@ export class PasswordHash extends ValueObject<string> {
     super(value);
   }
 
-  static create(value: string): PasswordHash {
-    if (!value.startsWith("$")) throw new PasswordHashInvalidError();
-    return new PasswordHash(value);
+  static create(value: string): Result<PasswordHash, PasswordHashInvalidError> {
+    return value.startsWith("$") ? Result.ok(new PasswordHash(value)) : Result.err(new PasswordHashInvalidError());
   }
 
   static rehydrate(value: string): PasswordHash {

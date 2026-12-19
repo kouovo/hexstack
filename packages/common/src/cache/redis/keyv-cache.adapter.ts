@@ -1,7 +1,9 @@
 import type { Span } from "@opentelemetry/api";
+import { Result } from "better-result";
 import type Keyv from "keyv";
 
-import { NotFoundException } from "../../errors/common.errors";
+import { equalJitterMs, sleep } from "../../backoff";
+import { NotFoundError } from "../../errors/common.errors";
 import type { LockLease, LockPort } from "../../lock/lock.port";
 import { InMemoryLockAdapter } from "../../lock/redis/lock.adapter";
 import { createLogger } from "../../logger";
@@ -27,10 +29,6 @@ export interface SingleFlightOptions {
 const POLL_MIN_MS = 10;
 const POLL_MAX_MS = 100;
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-/** Equal jitter, so waiters that missed together do not poll in lockstep. */
-const jittered = (ms: number) => ms / 2 + Math.random() * (ms / 2);
-
 /** Negative entry. Stored as a plain JSON object so it survives Keyv serialization. */
 interface EmptySentinel {
   readonly $appCacheEmpty: true;
@@ -44,13 +42,18 @@ function isEmptySentinel(value: unknown): value is EmptySentinel {
   return typeof value === "object" && value !== null && (value as EmptySentinel).$appCacheEmpty === true;
 }
 
-function emptySentinel(err?: NotFoundException): EmptySentinel {
+function isNotFound(error: unknown): error is NotFoundError {
+  return error instanceof NotFoundError;
+}
+
+function emptySentinel(err?: NotFoundError): EmptySentinel {
   return err ? { $appCacheEmpty: true, notFound: true, message: err.message } : { $appCacheEmpty: true };
 }
 
-function replayEmpty<T>(sentinel: EmptySentinel): T {
-  if (sentinel.notFound) throw new NotFoundException(sentinel.message);
-  return undefined as T;
+function replayEmpty<T, E>(sentinel: EmptySentinel): Result<T, E | NotFoundError> {
+  return sentinel.notFound
+    ? Result.err<T, E | NotFoundError>(new NotFoundError(sentinel.message))
+    : Result.ok<T, E | NotFoundError>(undefined as T);
 }
 
 function emptyTtlSeconds(options?: CacheGetOptions): number {
@@ -64,9 +67,6 @@ function errorType(err: unknown): string {
 function statsTypeOf(options?: CacheGetOptions): string {
   return options?.statsType ?? "default";
 }
-
-/** A replayed/cached NotFoundException is a normal cache answer, not a failed span. */
-const isExpectedError = (err: unknown) => err instanceof NotFoundException;
 
 /** Keyv swallows store errors (emits `error`): a failed read is a miss, a failed write keeps the loaded result. */
 export class KeyvCacheAdapter implements CachePort {
@@ -100,16 +100,23 @@ export class KeyvCacheAdapter implements CachePort {
     await this.keyv.delete(key);
   }
 
-  async getOrSet<T>(key: string, loader: () => Promise<T>, ttlSeconds?: number, options?: CacheGetOptions): Promise<T> {
-    return withCacheSpan(
-      `cache.get_or_set ${statsTypeOf(options)}`,
-      this.spanAttributes(options),
-      (span) => this.readThrough(key, loader, ttlSeconds, options, { key }, span),
-      isExpectedError,
+  async getOrSet<T, E>(
+    key: string,
+    loader: () => Promise<Result<T, E>>,
+    ttlSeconds?: number,
+    options?: CacheGetOptions,
+  ): Promise<Result<T, E | NotFoundError>> {
+    return withCacheSpan(`cache.get_or_set ${statsTypeOf(options)}`, this.spanAttributes(options), (span) =>
+      this.readThrough(key, loader, ttlSeconds, options, { key }, span),
     );
   }
 
-  async getOrSetVersioned<T>(namespace: string, loader: () => Promise<T>, ttlSeconds?: number, options?: CacheGetOptions): Promise<T> {
+  async getOrSetVersioned<T, E>(
+    namespace: string,
+    loader: () => Promise<Result<T, E>>,
+    ttlSeconds?: number,
+    options?: CacheGetOptions,
+  ): Promise<Result<T, E | NotFoundError>> {
     return withCacheSpan(
       `cache.get_or_set ${statsTypeOf(options)}`,
       { ...this.spanAttributes(options), "cache.namespace": namespace },
@@ -127,7 +134,6 @@ export class KeyvCacheAdapter implements CachePort {
         const valueKey = options?.queryKey ? `${namespace}:v${version}:${options.queryKey}` : `${namespace}:v${version}`;
         return this.readThrough(valueKey, loader, ttlSeconds, options, { namespace, version, queryKey: options?.queryKey }, span);
       },
-      isExpectedError,
     );
   }
 
@@ -143,40 +149,40 @@ export class KeyvCacheAdapter implements CachePort {
     this.logger.debug({ namespace, version: next }, "cache version bumped (invalidation)");
   }
 
-  private async readThrough<T>(
+  private async readThrough<T, E>(
     key: string,
-    loader: () => Promise<T>,
+    loader: () => Promise<Result<T, E>>,
     ttlSeconds: number | undefined,
     options: CacheGetOptions | undefined,
     logContext: Record<string, unknown>,
     span?: Span,
-  ): Promise<T> {
+  ): Promise<Result<T, E | NotFoundError>> {
     const statsType = statsTypeOf(options);
 
     const existing = await this.lookup<T>(key, options);
     if (existing.outcome === "hit") {
       this.logger.debug({ ...logContext, statsType }, "cache hit");
       this.recordOutcome(span, options, "hit");
-      return existing.value;
+      return Result.ok<T, E | NotFoundError>(existing.value);
     }
     if (existing.outcome === "empty") {
       this.logger.debug({ ...logContext, statsType }, "cache hit (empty)");
       this.recordOutcome(span, options, "empty");
-      return replayEmpty(existing.sentinel);
+      return replayEmpty<T, E>(existing.sentinel);
     }
 
     this.logger.debug({ ...logContext, statsType }, "cache miss; loading");
     let loaderRan = false;
-    const timedLoader = async (): Promise<T> => {
+    const timedLoader = async (): Promise<Result<T, E>> => {
       loaderRan = true;
       const started = performance.now();
       let result: "ok" | "not_found" | "error" = "error";
       try {
-        const value = await loader();
-        result = "ok";
-        return value;
+        const outcome = await loader();
+        result = Result.isOk(outcome) ? "ok" : isNotFound(outcome.error) ? "not_found" : "error";
+        return outcome;
       } catch (err) {
-        if (err instanceof NotFoundException) result = "not_found";
+        result = isNotFound(err) ? "not_found" : "error";
         throw err;
       } finally {
         cacheTelemetry.load(statsType, (performance.now() - started) / 1000, result);
@@ -217,21 +223,20 @@ export class KeyvCacheAdapter implements CachePort {
   }
 
   /** Runs the loader and stores its result (or a negative entry); `canWrite` is checked just before each write. */
-  private async loadAndStore<T>(
+  private async loadAndStore<T, E>(
     key: string,
-    loader: () => Promise<T>,
+    loader: () => Promise<Result<T, E>>,
     ttlSeconds?: number,
     options?: CacheGetOptions,
     canWrite: () => boolean = () => true,
-  ): Promise<T> {
-    try {
-      const value = await loader();
-      if (canWrite()) await this.writeLoad(key, value, ttlSeconds, options);
-      return value;
-    } catch (err) {
-      if (canWrite()) await this.writeEmptyOnNotFound(key, err, options);
-      throw err;
+  ): Promise<Result<T, E | NotFoundError>> {
+    const outcome = await loader();
+    if (Result.isOk(outcome)) {
+      if (canWrite()) await this.writeLoad(key, outcome.value, ttlSeconds, options);
+      return Result.ok<T, E | NotFoundError>(outcome.value);
     }
+    if (canWrite()) await this.writeEmptyOnNotFound(key, outcome.error, options);
+    return Result.err<T, E | NotFoundError>(outcome.error);
   }
 
   /**
@@ -240,12 +245,18 @@ export class KeyvCacheAdapter implements CachePort {
    * A released lease with the entry still missing (the holder failed) is simply taken on the next round.
    * Degrades to an unguarded load when the lock store errors (no waiting) or the wait budget runs out.
    */
-  private async singleFlightLoad<T>(key: string, loader: () => Promise<T>, ttlSeconds?: number, options?: CacheGetOptions): Promise<T> {
+  private async singleFlightLoad<T, E>(
+    key: string,
+    loader: () => Promise<Result<T, E>>,
+    ttlSeconds?: number,
+    options?: CacheGetOptions,
+  ): Promise<Result<T, E | NotFoundError>> {
     const resource = `${this.lockPrefix()}cache:lock:${key}`;
     const leaseTtlMs = this.singleFlight.leaseTtlMs ?? LEASE_TTL_MS;
     const deadline = performance.now() + (this.singleFlight.waitBudgetMs ?? WAIT_BUDGET_MS);
     let delay = POLL_MIN_MS;
 
+    // Bounded: each iteration either returns, acquires the lease, or checks the deadline after the sleep.
     for (;;) {
       const leaseEnds = performance.now() + leaseTtlMs;
       let lease: LockLease | undefined;
@@ -259,8 +270,8 @@ export class KeyvCacheAdapter implements CachePort {
         try {
           // Double-check: another replica may have filled the entry since our miss.
           const rechecked = await this.lookup<T>(key, options);
-          if (rechecked.outcome === "hit") return rechecked.value;
-          if (rechecked.outcome === "empty") return replayEmpty<T>(rechecked.sentinel);
+          if (rechecked.outcome === "hit") return Result.ok<T, E | NotFoundError>(rechecked.value);
+          if (rechecked.outcome === "empty") return replayEmpty<T, E>(rechecked.sentinel);
           // Past the lease another replica may already be loading and writing: drop our (older) result.
           return await this.loadAndStore(key, loader, ttlSeconds, options, () => performance.now() < leaseEnds);
         } finally {
@@ -268,25 +279,25 @@ export class KeyvCacheAdapter implements CachePort {
         }
       }
 
-      await sleep(jittered(delay));
+      await sleep(equalJitterMs(delay, Math.random()));
       delay = Math.min(delay * 2, POLL_MAX_MS);
       const seen = await this.lookup<T>(key, options);
-      if (seen.outcome === "hit") return seen.value;
-      if (seen.outcome === "empty") return replayEmpty<T>(seen.sentinel);
+      if (seen.outcome === "hit") return Result.ok<T, E | NotFoundError>(seen.value);
+      if (seen.outcome === "empty") return replayEmpty<T, E>(seen.sentinel);
       if (performance.now() >= deadline) {
         return this.fallbackLoad(key, loader, ttlSeconds, options, "cache single-flight wait exhausted; loading source");
       }
     }
   }
 
-  private fallbackLoad<T>(
+  private fallbackLoad<T, E>(
     key: string,
-    loader: () => Promise<T>,
+    loader: () => Promise<Result<T, E>>,
     ttlSeconds: number | undefined,
     options: CacheGetOptions | undefined,
     message: string,
     err?: unknown,
-  ): Promise<T> {
+  ): Promise<Result<T, E | NotFoundError>> {
     this.logger.warn({ statsType: statsTypeOf(options), ...(err === undefined ? {} : { errorType: errorType(err) }) }, message);
     cacheTelemetry.lockFallback(statsTypeOf(options));
     return this.loadAndStore(key, loader, ttlSeconds, options);
@@ -303,7 +314,7 @@ export class KeyvCacheAdapter implements CachePort {
 
   private async writeEmptyOnNotFound(key: string, err: unknown, options?: CacheGetOptions): Promise<void> {
     const ttl = emptyTtlSeconds(options);
-    if (ttl <= 0 || !(err instanceof NotFoundException)) return;
+    if (ttl <= 0 || !isNotFound(err)) return;
     await this.set(key, emptySentinel(err), ttl);
   }
 

@@ -1,14 +1,15 @@
 import type { Permissions } from "../domain/rbac/permissions";
-import type { IUserDTO } from "./user.dto";
+import type { UserDTO } from "./user.dto";
 
 /** Returned by sign-up / sign-in. The transport turns `token` into a cookie and must not echo it in the body. */
 export interface AuthResult {
-  user: IUserDTO;
+  user: UserDTO;
   token: string;
   expiresAt: Date;
 }
 
-export interface ICurrentUserDTO {
-  user: IUserDTO;
+/** The signed-in user plus their effective permissions. */
+export interface CurrentUserDTO {
+  user: UserDTO;
   permissions: Permissions;
 }

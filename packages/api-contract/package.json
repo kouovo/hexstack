@@ -21,6 +21,7 @@
   "devDependencies": {
     "@app/typescript-config": "workspace:*",
     "@types/node": "^24.10.0",
+    "better-result": "^3.0.1",
     "vitest": "^4.1.12"
   }
 }

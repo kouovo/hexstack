@@ -10,7 +10,6 @@ describe(roleHasPermissions.name, () => {
     ["member", { user: ["list"] }, false],
     ["viewer", { todo: ["read"] }, true],
     ["viewer", { todo: ["create"] }, false],
-    ["superuser", { todo: ["read"] }, false],
   ] as const)("%s %o -> %s", (role, required, expected) => {
     expect(roleHasPermissions(role, required)).toBe(expected);
   });

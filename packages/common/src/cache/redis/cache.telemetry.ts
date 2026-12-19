@@ -70,22 +70,19 @@ export const cacheTelemetry = {
 
 /**
  * An INTERNAL span around a read-through, so the loader's DB calls nest under it and a trace shows whether the
- * cache answered. `expected` errors (e.g. a replayed NotFoundException) do not mark the span as failed.
+ * cache answered. Thrown infrastructure failures mark the span as failed; Result Err values are ordinary answers.
  */
 export async function withCacheSpan<T>(
   name: string,
   attributes: Record<string, string | boolean>,
   fn: (span: Span) => Promise<T>,
-  expected: (err: unknown) => boolean,
 ): Promise<T> {
   return trace.getTracer(SCOPE).startActiveSpan(name, { kind: SpanKind.INTERNAL, attributes }, async (span) => {
     try {
       return await fn(span);
     } catch (err) {
-      if (!expected(err)) {
-        span.recordException(err instanceof Error ? err : String(err));
-        span.setStatus({ code: SpanStatusCode.ERROR });
-      }
+      span.recordException(err instanceof Error ? err : String(err));
+      span.setStatus({ code: SpanStatusCode.ERROR });
       throw err;
     } finally {
       span.end();

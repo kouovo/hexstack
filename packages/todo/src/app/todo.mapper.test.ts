@@ -1,14 +1,13 @@
 import { expect, test } from "vitest";
 
-import { TodoTitleSpecification } from "../domain/todo/specs/todo-title.specification";
 import { TodoTitle } from "../domain/todo/todo-title.value-object";
 import { TodoEntity } from "../domain/todo/todo.entity";
 import { toTodoDTO, toTodoEntity, toTodoRecord } from "./todo.mapper";
 
 const at = new Date("2024-01-01T00:00:00.000Z");
 function completedTodo() {
-  const todo = TodoEntity.create(new TodoTitleSpecification(TodoTitle.create("map me")), at);
-  todo.complete(at);
+  const todo = TodoEntity.create(TodoTitle.create("map me").unwrap(), at);
+  todo.complete(at).unwrap();
   return todo;
 }
 

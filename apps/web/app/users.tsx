@@ -5,6 +5,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorMessage, orpc, type CurrentUser } from "./orpc";
 
 const ROLES = ["admin", "member", "viewer"] as const satisfies readonly CurrentUser["user"]["role"][];
+type Role = (typeof ROLES)[number];
+
+/** Parses the raw <select> value at the DOM boundary instead of casting it into the role union. */
+function parseRole(raw: string): Role | undefined {
+  return ROLES.find((role) => role === raw);
+}
 
 /** Small admin-only example. Server-side user:list / user:assignRole permissions are authoritative. */
 export function Users({ currentUserId, canAssignRole }: { currentUserId: string; canAssignRole: boolean }) {
@@ -45,7 +51,10 @@ export function Users({ currentUserId, canAssignRole }: { currentUserId: string;
                 aria-label={`Role for ${user.email}`}
                 value={user.role}
                 disabled={!canAssignRole || assignRole.isPending}
-                onChange={(e) => assignRole.mutate({ userId: user.id, role: e.target.value as CurrentUser["user"]["role"] })}
+                onChange={(e) => {
+                  const role = parseRole(e.target.value);
+                  if (role) assignRole.mutate({ userId: user.id, role });
+                }}
                 className="rounded border border-neutral-300 px-2 py-1"
               >
                 {ROLES.map((role) => (

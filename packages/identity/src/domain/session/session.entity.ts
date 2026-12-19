@@ -1,4 +1,4 @@
-import { AggregateRoot, type IEntityState, IdentifierValue } from "@app/common/ddd";
+import { AggregateRoot, type EntityState, IdentifierValue } from "@app/common/ddd";
 
 import type { UserId } from "../user/user-id.value-object";
 
@@ -17,7 +17,7 @@ export class SessionId extends IdentifierValue {
   }
 }
 
-export interface ISessionState extends IEntityState<SessionId> {
+export interface SessionState extends EntityState<SessionId> {
   userId: UserId;
   /** SHA-256 (hex); only the client ever holds the secret. */
   secretHash: string;
@@ -27,7 +27,7 @@ export interface ISessionState extends IEntityState<SessionId> {
 }
 
 /** One per sign-in, never re-used. */
-export class SessionEntity extends AggregateRoot<ISessionState> {
+export class SessionEntity extends AggregateRoot<SessionState> {
   get userId(): UserId {
     return this.state.userId;
   }
@@ -60,7 +60,7 @@ export class SessionEntity extends AggregateRoot<ISessionState> {
     });
   }
 
-  static rehydrate(state: ISessionState): SessionEntity {
+  static rehydrate(state: SessionState): SessionEntity {
     return new SessionEntity({ ...state });
   }
 

@@ -3,6 +3,10 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The API runtime image's copy, or the source tree when run through tsx. */
+/**
+ * Finds the migrations directory: `APP_MIGRATIONS_DIR`, then the bundled/source locations relative to this file,
+ * then the working directory. Throws when none exists.
+ */
 export function resolveMigrationsRoot(): string {
   const configured = process.env.APP_MIGRATIONS_DIR?.trim();
   const here = dirname(fileURLToPath(import.meta.url));

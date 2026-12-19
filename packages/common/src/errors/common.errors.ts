@@ -1,122 +1,144 @@
-import { DomainError } from "../ddd/domain-error";
+import { TaggedError } from "better-result";
 
-export class IdentifierRequiredError extends DomainError<"IdentifierRequiredError"> {
-  readonly _tag = "IdentifierRequiredError";
+/** A required identifier or label was empty. */
+export class IdentifierRequiredError extends TaggedError("IdentifierRequiredError")<{
+  label: string;
+  message: string;
+}> {
   readonly kind = "validation";
-  constructor(readonly label: string) {
-    super(`${label} is required`);
+  readonly retryable = false;
+  constructor(label: string) {
+    super({ label, message: `${label} is required` });
   }
 }
 
-export class StateTransitionNotAllowedError extends DomainError<"StateTransitionNotAllowedError"> {
-  readonly _tag = "StateTransitionNotAllowedError";
+/** A state machine rejected a transition; `subject` names the thing being transitioned. */
+export class StateTransitionNotAllowedError extends TaggedError("StateTransitionNotAllowedError")<{
+  subject: string;
+  from: string;
+  to: string;
+  message: string;
+}> {
   readonly kind = "conflict";
-  constructor(
-    readonly subject: string,
-    readonly from: string,
-    readonly to: string,
-  ) {
-    super(`Cannot transition ${subject} from ${from} to ${to}`);
+  readonly retryable = false;
+  constructor(args: { subject: string; from: string; to: string }) {
+    super({
+      ...args,
+      message: `Cannot transition ${args.subject} from ${args.from} to ${args.to}`,
+    });
   }
 }
 
-export class ConflictException extends DomainError<"ConflictException"> {
-  readonly _tag = "ConflictException";
+/** Generic conflict, e.g. a duplicate or stale write a caller may resolve by reloading. */
+export class ConflictError extends TaggedError("ConflictError")<{ message: string }> {
   readonly kind = "conflict";
+  readonly retryable = false;
+  constructor(message = "Conflict") {
+    super({ message });
+  }
 }
 
-export class DatabaseException extends DomainError<"DatabaseException"> {
-  readonly _tag = "DatabaseException";
+/** Infrastructure database failure; retryable by background jobs. Never projected to clients. */
+export class DatabaseError extends TaggedError("DatabaseError")<{
+  message: string;
+  cause?: unknown;
+  metadata?: unknown;
+}> {
   readonly kind = "internal";
-  override readonly retryable = true;
-  constructor(
-    message = "Database error",
-    cause?: unknown,
-    readonly metadata?: unknown,
-  ) {
-    super(message, { cause });
+  readonly retryable = true;
+  constructor(message = "Database error", cause?: unknown, metadata?: unknown) {
+    super({ message, cause, metadata });
   }
 }
 
-export class UnauthorizedException extends DomainError<"UnauthorizedException"> {
-  readonly _tag = "UnauthorizedException";
+/** The caller is not authenticated; message is safe to show when it is a plain default. */
+export class UnauthorizedError extends TaggedError("UnauthorizedError")<{ message: string }> {
   readonly kind = "unauthorized";
+  readonly retryable = false;
   constructor(message = "Unauthorized") {
-    super(message);
+    super({ message });
   }
 }
 
-export class ForbiddenException extends DomainError<"ForbiddenException"> {
-  readonly _tag = "ForbiddenException";
+/** The caller is authenticated but lacks the required permission. */
+export class ForbiddenError extends TaggedError("ForbiddenError")<{ message: string }> {
   readonly kind = "forbidden";
+  readonly retryable = false;
   constructor(message = "Forbidden") {
-    super(message);
+    super({ message });
   }
 }
 
-export class NotFoundException extends DomainError<"NotFoundException"> {
-  readonly _tag = "NotFoundException";
+/** A requested resource does not exist. */
+export class NotFoundError extends TaggedError("NotFoundError")<{ message: string }> {
   readonly kind = "not-found";
+  readonly retryable = false;
   constructor(message = "Not found") {
-    super(message);
+    super({ message });
   }
 }
 
-export class InternalServerErrorException extends DomainError<"InternalServerErrorException"> {
-  readonly _tag = "InternalServerErrorException";
+/** Unexpected server-side failure; retryable by background jobs. Never projected to clients. */
+export class InternalServerError extends TaggedError("InternalServerError")<{
+  message: string;
+  cause?: unknown;
+  metadata?: unknown;
+}> {
   readonly kind = "internal";
-  override readonly retryable = true;
-  constructor(
-    message = "Internal server error",
-    cause?: unknown,
-    readonly metadata?: unknown,
-  ) {
-    super(message, { cause });
+  readonly retryable = true;
+  constructor(message = "Internal server error", cause?: unknown, metadata?: unknown) {
+    super({ message, cause, metadata });
   }
 }
 
-export class NotImplementException extends DomainError<"NotImplementException"> {
-  readonly _tag = "NotImplementException";
+/** A feature is deliberately not implemented by the selected adapter. */
+export class NotImplementedError extends TaggedError("NotImplementedError")<{ message: string }> {
   readonly kind = "not-implemented";
+  readonly retryable = false;
   constructor(message = "Not implemented") {
-    super(message);
+    super({ message });
   }
 }
 
-export class ResourceBusyException extends DomainError<"ResourceBusyException"> {
-  readonly _tag = "ResourceBusyException";
+/** Another operation currently holds the resource. */
+export class ResourceBusyError extends TaggedError("ResourceBusyError")<{ message: string }> {
   readonly kind = "locked";
+  readonly retryable = false;
+  constructor(message = "Resource is busy") {
+    super({ message });
+  }
 }
 
 /** A distributed lock stayed held past the retry budget. Safe to retry shortly; `resource` is internal, never public. */
-export class LockContentionError extends DomainError<"LockContentionError"> {
-  readonly _tag = "LockContentionError";
+export class LockContentionError extends TaggedError("LockContentionError")<{
+  resource: string;
+  ttlMs: number;
+  message: string;
+}> {
   readonly kind = "locked";
-  override readonly retryable = true;
-  constructor(
-    readonly resource: string,
-    readonly ttlMs: number,
-  ) {
-    super("Resource is busy, please try again shortly.");
+  readonly retryable = true;
+  constructor(resource: string, ttlMs: number) {
+    super({ resource, ttlMs, message: "Resource is busy, please try again shortly." });
   }
 }
 
-export class TooManyRequestsException extends DomainError<"TooManyRequestsException"> {
-  readonly _tag = "TooManyRequestsException";
+/** The caller exceeded a rate limit; see `retryAfterSeconds` when available. */
+export class TooManyRequestsError extends TaggedError("TooManyRequestsError")<{ message: string }> {
   readonly kind = "rate-limited";
+  readonly retryable = false;
   constructor(message = "Too many requests") {
-    super(message);
+    super({ message });
   }
 }
 
 export type CommonError =
   | IdentifierRequiredError
   | StateTransitionNotAllowedError
-  | ConflictException
-  | UnauthorizedException
-  | ForbiddenException
-  | NotFoundException
-  | NotImplementException
-  | ResourceBusyException
+  | ConflictError
+  | UnauthorizedError
+  | ForbiddenError
+  | NotFoundError
+  | NotImplementedError
+  | ResourceBusyError
   | LockContentionError
-  | TooManyRequestsException;
+  | TooManyRequestsError;

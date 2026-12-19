@@ -1,32 +1,36 @@
 import type { Expression, ExpressionBuilder, SqlBool } from "kysely";
 
-import type { CompositeSpecification, ISpecification, ISpecVisitor } from "../ddd/specification";
+import type { Specification, SpecVisitor } from "../ddd/specification";
 
+/**
+ * Base class for SQL query visitors: turns a specification tree into Kysely conditions.
+ * Subclasses implement one method per concrete spec and call {@link addCond}.
+ */
 export abstract class QueryVisitor<T, DB extends object = Record<string, unknown>, TB extends keyof DB = keyof DB> {
+  #isNot = false;
+  #conds: Expression<SqlBool>[] = [];
+
   constructor(protected readonly eb: ExpressionBuilder<DB, TB>) {}
 
-  isNot = false;
-  setIsNot(isNot: boolean) {
-    this.isNot = isNot;
+  protected setIsNot(isNot: boolean): void {
+    this.#isNot = isNot;
   }
 
-  $where(spec: CompositeSpecification<T, ISpecVisitor> | undefined) {
+  /** Accepts `spec` into this visitor (if given) and returns the accumulated condition (and-true when empty). */
+  $where(spec: Specification<T, SpecVisitor> | undefined): Expression<SqlBool> {
     if (spec) {
       spec.accept(this);
     }
 
     return this.cond;
   }
-  conds: Expression<SqlBool>[] = [];
+
   protected addCond(cond: Expression<SqlBool>): void {
-    if (this.isNot) {
-      this.conds.push(this.eb.not(cond));
-    } else {
-      this.conds.push(cond);
-    }
+    this.#conds.push(this.#isNot ? this.eb.not(cond) : cond);
   }
+
   get cond(): Expression<SqlBool> {
-    const conds = this.conds;
+    const conds = this.#conds;
     if (!conds.length) {
       return this.eb.and([]);
     }
@@ -34,53 +38,37 @@ export abstract class QueryVisitor<T, DB extends object = Record<string, unknown
     if (conds.length === 1) {
       const [cond] = conds;
       if (cond) {
-        return this.isNot ? this.eb.not(cond) : cond;
+        return this.#isNot ? this.eb.not(cond) : cond;
       }
     }
 
     const cond = this.eb.and(conds);
-    if (this.isNot) {
-      return this.eb.not(cond);
-    }
-
-    return cond;
+    return this.#isNot ? this.eb.not(cond) : cond;
   }
 
-  exec(spec: ISpecification<T, ISpecVisitor> | undefined) {
-    if (spec) {
-      spec.accept(this);
-    }
-
-    return this.cond;
-  }
-
-  and(left: ISpecification<T, ISpecVisitor>, right: ISpecification<T, ISpecVisitor>): this {
+  and(left: Specification<T, SpecVisitor>, right: Specification<T, SpecVisitor>): this {
     const lv = this.clone();
     left.accept(lv);
 
     const rv = this.clone();
     right.accept(rv);
 
-    const cond = this.eb.and([lv.cond, rv.cond]);
-    this.addCond(cond);
-
+    this.addCond(this.eb.and([lv.cond, rv.cond]));
     return this;
   }
 
-  or(left: ISpecification<T, ISpecVisitor>, right: ISpecification<T, ISpecVisitor>): this {
+  or(left: Specification<T, SpecVisitor>, right: Specification<T, SpecVisitor>): this {
     const lv = this.clone();
     left.accept(lv);
 
     const rv = this.clone();
     right.accept(rv);
 
-    const cond = this.eb.or([lv.cond, rv.cond]);
-    this.addCond(cond);
-
+    this.addCond(this.eb.or([lv.cond, rv.cond]));
     return this;
   }
 
-  not(spec: ISpecification<T, ISpecVisitor>): this {
+  not(spec: Specification<T, SpecVisitor>): this {
     const v = this.clone();
     v.setIsNot(true);
 
@@ -88,7 +76,6 @@ export abstract class QueryVisitor<T, DB extends object = Record<string, unknown
 
     v.setIsNot(false);
     this.addCond(v.cond);
-
     return this;
   }
 

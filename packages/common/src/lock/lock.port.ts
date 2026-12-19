@@ -1,4 +1,7 @@
+import type { Result } from "better-result";
+
 import { inject } from "../di";
+import type { LockContentionError } from "../errors/common.errors";
 
 /** Aborted when the lease is lost (auto-extension failed). Check it before any write that relies on exclusivity. */
 export type LockSignal = AbortSignal & { readonly error?: Error };
@@ -22,9 +25,13 @@ export interface LockLease {
 export interface LockPort {
   /**
    * Waits for the lock, runs `fn` while auto-extending the lease, then releases it.
-   * Contention past the wait budget throws `LockContentionError`.
+   * Contention past the wait budget returns `Err(LockContentionError)`.
    */
-  using<T>(resource: string, ttlMs: number, fn: (signal: LockSignal) => Promise<T>): Promise<T>;
+  using<T, E>(
+    resource: string,
+    ttlMs: number,
+    fn: (signal: LockSignal) => Promise<Result<T, E>>,
+  ): Promise<Result<T, E | LockContentionError>>;
   /** One attempt, no waiting: `undefined` when another holder has the lock. */
   tryAcquire(resource: string, ttlMs: number): Promise<LockLease | undefined>;
 }

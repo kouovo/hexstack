@@ -1,5 +1,6 @@
 import { generateId, IdentifierValue } from "@app/common/ddd";
 import { z } from "@app/common/zod";
+import { Result } from "better-result";
 
 import { TodoIdRequiredError } from "./todo.errors";
 
@@ -13,10 +14,9 @@ export class TodoId extends IdentifierValue {
     super(value);
   }
 
-  static create(value: string): TodoId {
+  static create(value: string): Result<TodoId, TodoIdRequiredError> {
     const result = todoIdSchema.safeParse(value);
-    if (!result.success) throw new TodoIdRequiredError();
-    return new TodoId(result.data);
+    return result.success ? Result.ok(new TodoId(result.data)) : Result.err(new TodoIdRequiredError());
   }
 
   static generate(): TodoId {

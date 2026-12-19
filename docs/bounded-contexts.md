@@ -24,7 +24,7 @@ stateDiagram-v2
   completed --> archived: archive
 ```
 
-There is no reopen. An illegal transition throws `TodoTransitionNotAllowedError` and leaves the entity unchanged.
+There is no reopen. An illegal transition returns `Err(TodoTransitionNotAllowedError)` and leaves the entity unchanged.
 Specifications: `TodoIdSpecification`, `TodoTitleSpecification`, `TodoStatusSpecification`
 ([specs/](../packages/todo/src/domain/todo/specs)).
 
@@ -37,7 +37,7 @@ Specifications: `TodoIdSpecification`, `TodoTitleSpecification`, `TodoStatusSpec
 | `ArchiveTodoCommand`  | `todo.archive`  | `todo:archive`  | [archive-todo.command.ts](../packages/todo/src/app/command/archive-todo.command.ts)     |
 | `ListTodosQuery`      | `todo.list`     | `todo:read`     | [list-todos.query.ts](../packages/todo/src/app/query/list-todos.query.ts)               |
 
-All return [`ITodoDTO`](../packages/todo/src/app/todo.dto.ts) (`ListTodosQuery`: an array). `ListTodosQuery` reads
+All return [`TodoDTO`](../packages/todo/src/app/todo.dto.ts) (`ListTodosQuery`: an array). `ListTodosQuery` reads
 through the cache (`todos:list` namespace, 30 s ± 10 % TTL, single-flight loads).
 
 ### Events
@@ -59,7 +59,7 @@ Declared in [ports/events.ts](../packages/todo/src/ports/events.ts). `todo.notif
 | Inbound  | [ports/http.ts](../packages/todo/src/ports/http.ts)                        | `listTodos`: the REST handler for `GET /todos`          |
 | Inbound  | [ports/events.ts](../packages/todo/src/ports/events.ts)                    | `TODO_SUBSCRIPTIONS`                                    |
 | Inbound  | [ports/public-errors.ts](../packages/todo/src/ports/public-errors.ts)      | `TODO_PUBLIC_ERRORS`                                    |
-| Adapter  | [adapters/todo.repository.ts](../packages/todo/src/adapters/todo.repository.ts) | `ITodoRepository`, `TodoRecord`, `TODO_REPO` and the Kysely `TodoRepository` |
+| Adapter  | [adapters/todo.repository.ts](../packages/todo/src/adapters/todo.repository.ts) | `TodoRepository` (interface), `TodoRecord`, `TODO_REPO` and the Kysely `KyselyTodoRepository` |
 | Adapter  | [adapters/todo.schema.ts](../packages/todo/src/adapters/todo.schema.ts)    | Drizzle table `app_todo`                                |
 
 ## identity
@@ -112,7 +112,7 @@ the HTTP authentication middleware and the session cleanup job use it directly.
 | Inbound  | [ports/events.ts](../packages/identity/src/ports/events.ts)                                | `IDENTITY_SUBSCRIPTIONS`                                     |
 | Inbound  | [ports/public-errors.ts](../packages/identity/src/ports/public-errors.ts)                  | `IDENTITY_PUBLIC_ERRORS`                                     |
 | Outbound | `app/password-hasher.port.ts`, `app/rate-limiter.port.ts`                                  | `PasswordHasher`, `RateLimiter`                              |
-| Adapter  | [adapters/user.repository.ts](../packages/identity/src/adapters/user.repository.ts), [session.repository.ts](../packages/identity/src/adapters/session.repository.ts) | `IUserRepository` / `ISessionRepository`, records, tokens and Kysely implementations |
+| Adapter  | [adapters/user.repository.ts](../packages/identity/src/adapters/user.repository.ts), [session.repository.ts](../packages/identity/src/adapters/session.repository.ts) | `UserRepository` / `SessionRepository` (interfaces), records, tokens and Kysely `KyselyUserRepository` / `KyselySessionRepository` |
 | Adapter  | [adapters/](../packages/identity/src/adapters)                                             | Argon2id hasher, Redis token bucket                          |
 | Adapter  | [adapters/identity.schema.ts](../packages/identity/src/adapters/identity.schema.ts)        | Drizzle tables `app_user`, `app_session`                     |
 | Service  | [adapters/role-authorization-policy.ts](../packages/identity/src/adapters/role-authorization-policy.ts) | `AuthorizationPolicy` for `@app/common/auth` |
@@ -131,8 +131,8 @@ The steps below add an `invoice` context. Copy from `packages/todo` and delete w
 4. **Adapters** (`src/adapters/`).
    - `invoice.schema.ts`: the Drizzle table, built with `pgTable` and `timestamp` from `@app/common/db/schema`.
    - `invoice.database.ts`: `type InvoiceDatabase = KyselyTables<{ invoice: typeof invoice }>` and the table name.
-   - `invoice.repository.ts`: the `IInvoiceRepository` interface, `InvoiceRecord`, the `INVOICE_REPO` token and the
-     implementation, querying through `transactions.getExecutor<InvoiceDatabase>()`.
+   - `invoice.repository.ts`: the `InvoiceRepository` interface, `InvoiceRecord`, the `INVOICE_REPO` token and the
+     `KyselyInvoiceRepository` class, querying through `transactions.getExecutor<InvoiceDatabase>()`.
    - A `QueryVisitor` subclass for its specifications.
 5. **Ports** (`src/ports/`). `rpc.ts` with procedures built from `rpcQuery` / `rpcMutation` and
    `.meta({ permissions: { invoice: ["read"] } })`; `events.ts` with the subscriptions; `public-errors.ts` with a

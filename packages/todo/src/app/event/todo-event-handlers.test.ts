@@ -1,23 +1,29 @@
 import { DomainEventTracker } from "@app/common/cqrs";
-import { FakeApplicationTransaction } from "@app/common/cqrs/testing";
+import { FakeApplicationTransaction, parsedHandler } from "@app/common/cqrs/testing";
 import { container } from "@app/common/di";
 import { createInProcessEventBus } from "@app/common/events";
 import { outboxEventNames } from "@app/common/events";
+import { Result } from "better-result";
 import { describe, expect, test, vi } from "vitest";
 
-import type { ITodoRepository } from "../../adapters/todo.repository";
+import type { TodoRepository } from "../../adapters/todo.repository";
 import { TodoArchivedEvent } from "../../domain/todo/events/todo-archived.event";
 import { TodoCompletedEvent } from "../../domain/todo/events/todo-completed.event";
 import { TodoCreatedEvent } from "../../domain/todo/events/todo-created.event";
 import type { TodoSpecification } from "../../domain/todo/specs/todo.specification";
 import type { TodoEntity } from "../../domain/todo/todo.entity";
 import { TODO_SUBSCRIPTIONS } from "../../ports/events";
-import { ArchiveTodoCommandHandler } from "../command/archive-todo.command";
-import { CompleteTodoCommandHandler } from "../command/complete-todo.command";
-import { CreateTodoCommandHandler } from "../command/create-todo.command";
+import { ArchiveTodoCommandHandler, archiveTodoCommand } from "../command/archive-todo.command";
+import { CompleteTodoCommandHandler, completeTodoCommand } from "../command/complete-todo.command";
+import { CreateTodoCommandHandler, createTodoCommand } from "../command/create-todo.command";
 import { TodoArchivedLogEventHandler } from "./todo-archived-log-event.handler";
 import { TodoCompletedLogEventHandler } from "./todo-completed-log-event.handler";
 import { TodoCreatedLogEventHandler } from "./todo-created-log-event.handler";
+
+const ok = <T, E>(result: Result<T, E>): T => {
+  if (Result.isError(result)) throw result.error;
+  return result.value;
+};
 
 function setup() {
   const order: string[] = [];
@@ -41,24 +47,27 @@ function setup() {
     insert: async (todo: TodoEntity) => (events.track(todo), void todos.set(todo.id.value, todo)),
     findOne: async (spec: TodoSpecification) => [...todos.values()].find((todo) => spec.isSatisfiedBy(todo)),
     updateIfStatus: async (todo: TodoEntity) => (events.track(todo), true),
-  } as unknown as ITodoRepository;
+  } as unknown as TodoRepository;
 
+  const create = new CreateTodoCommandHandler(repo, transaction);
+  const complete = new CompleteTodoCommandHandler(repo, transaction);
+  const archive = new ArchiveTodoCommandHandler(repo, transaction);
   return {
     order,
     spies,
     bus,
-    create: new CreateTodoCommandHandler(repo, transaction),
-    complete: new CompleteTodoCommandHandler(repo, transaction),
-    archive: new ArchiveTodoCommandHandler(repo, transaction),
+    create: parsedHandler(createTodoCommand, (input) => create.execute(input)),
+    complete: parsedHandler(completeTodoCommand, (input) => complete.execute(input)),
+    archive: parsedHandler(archiveTodoCommand, (input) => archive.execute(input)),
   };
 }
 
 describe("in-process todo event handlers", () => {
   test("each event reaches its subscribed handler through millstream, and only after the transaction commits", async () => {
     const s = setup();
-    const todo = await s.create.execute({ title: "events" });
-    await s.complete.execute({ todoId: todo.id });
-    await s.archive.execute({ todoId: todo.id });
+    const todo = ok(await s.create.execute({ title: "events" }));
+    ok(await s.complete.execute({ todoId: todo.id }));
+    ok(await s.archive.execute({ todoId: todo.id }));
 
     expect(s.order).toEqual(["commit", "todo.created.v1", "commit", "todo.completed.v1", "commit", "todo.archived.v1"]);
     // Payloads went through JSON and the event schema: dates are real Dates again, and the meta carries the event id.
@@ -75,17 +84,20 @@ describe("in-process todo event handlers", () => {
     s.spies.created.mockImplementation(() => {
       throw new Error("handler exploded");
     });
-    await expect(s.create.execute({ title: "still created" })).resolves.toMatchObject({ status: "open" });
+    expect(ok(await s.create.execute({ title: "still created" }))).toMatchObject({ status: "open" });
   });
 
   test("archive goes through the status guard", async () => {
     const s = setup();
-    const todo = await s.create.execute({ title: "archive twice" });
-    await expect(s.archive.execute({ todoId: todo.id })).resolves.toMatchObject({ status: "archived" });
-    await expect(s.archive.execute({ todoId: todo.id })).rejects.toMatchObject({
-      _tag: "TodoTransitionNotAllowedError",
-      from: "archived",
-      to: "archived",
+    const todo = ok(await s.create.execute({ title: "archive twice" }));
+    expect(ok(await s.archive.execute({ todoId: todo.id }))).toMatchObject({ status: "archived" });
+    expect(await s.archive.execute({ todoId: todo.id })).toMatchObject({
+      status: "error",
+      error: {
+        _tag: "TodoTransitionNotAllowedError",
+        from: "archived",
+        to: "archived",
+      },
     });
   });
 });

@@ -1,5 +1,4 @@
 import { registerCache } from "../cache/redis/register";
-import { registerRequestContext } from "../context/request-context";
 import { bindHandler, MEDIATOR, Mediator } from "../cqrs/mediator";
 import { registerDatabase } from "../db/register";
 import { container } from "../di";
@@ -31,7 +30,6 @@ export type RegisterDIOptions = {
 
 /** Shared infrastructure: database, Redis, cache, storage, queue and the outbox relay. */
 export function registerInfrastructure({ enableWorkers = true }: Pick<RegisterDIOptions, "enableWorkers"> = {}): void {
-  registerRequestContext();
   registerDatabase();
   registerRedis();
   registerCache();
@@ -45,7 +43,6 @@ export function registerInfrastructure({ enableWorkers = true }: Pick<RegisterDI
  * mediator. Needs the ports its handlers inject, so register adapters (or test fakes) first.
  */
 export function registerApplication(contexts: readonly BoundedContext[]): void {
-  registerRequestContext();
   container.registerInstance(
     PUBLIC_ERROR_CATALOG,
     new PublicErrorCatalog([

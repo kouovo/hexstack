@@ -1,3 +1,5 @@
+import { Result } from "better-result";
+
 /** A state with no targets is terminal. */
 export type TransitionTable<TState extends string> = { readonly [K in TState]: readonly TState[] };
 
@@ -26,8 +28,8 @@ export class StateMachine<TState extends string> {
   }
 
   /** The caller supplies its domain error, so this stays independent of any bounded context. */
-  assert(from: TState, to: TState, onInvalid: () => Error): void {
-    if (!this.can(from, to)) throw onInvalid();
+  validate<E>(from: TState, to: TState, onInvalid: () => E): Result<void, E> {
+    return this.can(from, to) ? Result.ok() : Result.err(onInvalid());
   }
 }
 

@@ -1,48 +1,35 @@
-export interface ISpecVisitor {
-  and(left: ISpecification, right: ISpecification): this;
-  or(left: ISpecification, right: ISpecification): this;
-  not(spec: ISpecification): this;
+/** Visitor that translates a specification tree (e.g. to a SQL query). */
+export interface SpecVisitor {
+  and(left: Specification, right: Specification): this;
+  or(left: Specification, right: Specification): this;
+  not(spec: Specification): this;
   clone(): this;
 }
 
 /**
  * T: the entity it matches. V: the visitor that translates it (e.g. to SQL).
- * S: the state it can build; `create` writes this spec's value onto S (see the entity factories).
  */
-export interface ISpecification<T = unknown, V extends ISpecVisitor = ISpecVisitor, S = unknown> {
-  isSatisfiedBy(t: T): boolean;
-  create(state: S): S;
-  accept(v: V): void;
-}
-
-export abstract class Specification<T = unknown, V extends ISpecVisitor = ISpecVisitor, S = unknown> implements ISpecification<T, V, S> {
+export abstract class Specification<T = unknown, V extends SpecVisitor = SpecVisitor> {
   abstract isSatisfiedBy(t: T): boolean;
   abstract accept(v: V): void;
 
-  /** Specs that take part in creation override this; the rest leave the state unchanged. */
-  create(state: S): S {
-    return state;
-  }
-
-  public and(s: ISpecification<T, V, S>): Specification<T, V, S> {
+  and(s: Specification<T, V>): Specification<T, V> {
     return new And(this, s);
   }
 
-  public or(s: ISpecification<T, V, S>): Specification<T, V, S> {
+  or(s: Specification<T, V>): Specification<T, V> {
     return new Or(this, s);
   }
 
-  public not(): Not<T, V, S> {
+  not(): Not<T, V> {
     return new Not(this);
   }
 }
 
-export { Specification as CompositeSpecification };
-
-class And<T, V extends ISpecVisitor, S> extends Specification<T, V, S> {
+class And<T, V extends SpecVisitor> extends Specification<T, V> {
   constructor(
-    private readonly left: ISpecification<T, V, S>,
-    private readonly right: ISpecification<T, V, S>,
+    private readonly left: Specification<T, V>,
+    private readonly right: Specification<T, V>,
   ) {
     super();
   }
@@ -51,19 +38,15 @@ class And<T, V extends ISpecVisitor, S> extends Specification<T, V, S> {
     return this.left.isSatisfiedBy(t) && this.right.isSatisfiedBy(t);
   }
 
-  override create(state: S): S {
-    return this.right.create(this.left.create(state));
-  }
-
   accept(v: V): void {
     v.and(this.left, this.right);
   }
 }
 
-class Or<T, V extends ISpecVisitor, S> extends Specification<T, V, S> {
+class Or<T, V extends SpecVisitor> extends Specification<T, V> {
   constructor(
-    private readonly left: ISpecification<T, V, S>,
-    private readonly right: ISpecification<T, V, S>,
+    private readonly left: Specification<T, V>,
+    private readonly right: Specification<T, V>,
   ) {
     super();
   }
@@ -77,8 +60,8 @@ class Or<T, V extends ISpecVisitor, S> extends Specification<T, V, S> {
   }
 }
 
-export class Not<T, V extends ISpecVisitor, S> extends Specification<T, V, S> {
-  constructor(public readonly spec: ISpecification<T, V, S>) {
+export class Not<T, V extends SpecVisitor> extends Specification<T, V> {
+  constructor(public readonly spec: Specification<T, V>) {
     super();
   }
 
@@ -91,7 +74,8 @@ export class Not<T, V extends ISpecVisitor, S> extends Specification<T, V, S> {
   }
 }
 
-export const and = <T, V extends ISpecVisitor, S>(...specs: Specification<T, V, S>[]): Specification<T, V, S> | undefined => {
+/** Combines specs with AND; `undefined` when no spec is given. */
+const and = <T, V extends SpecVisitor>(...specs: Specification<T, V>[]): Specification<T, V> | undefined => {
   const [first, ...rest] = specs;
 
   if (!first) return undefined;
@@ -104,67 +88,25 @@ export const and = <T, V extends ISpecVisitor, S>(...specs: Specification<T, V, 
   return s;
 };
 
-const isDefined = <T>(value: T | undefined): value is T => value !== undefined;
+/** Collects optional specs and builds their conjunction. */
+export class SpecificationBuilder<T, V extends SpecVisitor> {
+  private readonly specs: Specification<T, V>[] = [];
 
-export const andDefined = <T, V extends ISpecVisitor, S>(
-  ...specs: Array<Specification<T, V, S> | undefined>
-): Specification<T, V, S> | undefined => {
-  return and(...specs.filter(isDefined));
-};
-
-export const or = <T, V extends ISpecVisitor, S>(...specs: Specification<T, V, S>[]): Specification<T, V, S> | undefined => {
-  const [first, ...rest] = specs;
-
-  if (!first) return undefined;
-
-  let s = first;
-  for (const spec of rest) {
-    s = s.or(spec);
-  }
-
-  return s;
-};
-
-export const orDefined = <T, V extends ISpecVisitor, S>(
-  ...specs: Array<Specification<T, V, S> | undefined>
-): Specification<T, V, S> | undefined => {
-  return or(...specs.filter(isDefined));
-};
-
-export class SpecificationBuilder<T, V extends ISpecVisitor, S = unknown> {
-  private readonly specs: Specification<T, V, S>[] = [];
-
-  add<Input, Value>(
-    input: Input | undefined,
-    createValue: (input: Input) => Value,
-    createSpec: new (value: Value) => Specification<T, V, S>,
-  ): this {
-    if (input === undefined) return this;
-
-    const value = createValue(input);
-    this.specs.push(new createSpec(value));
-    return this;
-  }
-
-  addValue<Value>(input: Value | undefined, createSpec: new (value: Value) => Specification<T, V, S>): this {
+  /** Adds the spec built from an already-parsed value; an undefined value adds nothing. */
+  addValue<Value>(input: Value | undefined, createSpec: new (value: Value) => Specification<T, V>): this {
     if (input === undefined) return this;
 
     this.specs.push(new createSpec(input));
     return this;
   }
 
-  build(): Specification<T, V, S> | undefined {
+  /** Conjunction of every added spec; undefined when none was added. */
+  build(): Specification<T, V> | undefined {
     return and(...this.specs);
-  }
-
-  required(emptyError: Error): Specification<T, V, S> {
-    const spec = this.build();
-    if (!spec) throw emptyError;
-
-    return spec;
   }
 }
 
-export const specificationBuilder = <T, V extends ISpecVisitor, S = unknown>(): SpecificationBuilder<T, V, S> => {
-  return new SpecificationBuilder<T, V, S>();
+/** Fluent builder for a conjunction of optional specifications. */
+export const specificationBuilder = <T, V extends SpecVisitor>(): SpecificationBuilder<T, V> => {
+  return new SpecificationBuilder<T, V>();
 };

@@ -1,6 +1,6 @@
-import { DomainError } from "../ddd/domain-error";
+import { isDomainError, type DomainError, type ErrorKind } from "../ddd/domain-error";
 import { container } from "../di";
-import type { PublicError, PublicErrorMap } from "./public-error";
+import { HTTP_STATUS, type PublicError, type PublicErrorMap } from "./public-error";
 
 type Projector = (error: DomainError) => PublicError;
 
@@ -21,7 +21,7 @@ export class PublicErrorCatalog {
   }
 
   isKnown(error: unknown): error is DomainError {
-    return error instanceof DomainError && this.projectors.has(error._tag);
+    return isDomainError(error) && this.projectors.has(error._tag);
   }
 
   /** Explicit public projection; never spread an error's fields or expose its kind/cause/stack. */
@@ -36,4 +36,16 @@ export const PUBLIC_ERROR_CATALOG = Symbol.for("PUBLIC_ERROR_CATALOG");
 
 export function resolvePublicErrorCatalog(): PublicErrorCatalog {
   return container.resolve<PublicErrorCatalog>(PUBLIC_ERROR_CATALOG);
+}
+
+export type PublicErrorResponse = {
+  status: (typeof HTTP_STATUS)[ErrorKind];
+  body: PublicError;
+};
+
+/** Maps a known domain error to its public HTTP projection; undefined for internal or unknown failures. */
+export function projectPublicError(error: unknown): PublicErrorResponse | undefined {
+  const catalog = resolvePublicErrorCatalog();
+  if (!catalog.isKnown(error)) return undefined;
+  return { status: HTTP_STATUS[error.kind], body: catalog.project(error) };
 }

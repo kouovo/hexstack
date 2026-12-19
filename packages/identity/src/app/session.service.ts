@@ -1,7 +1,7 @@
 import { inject, singleton } from "@app/common/di";
 
-import { type ISessionRepository, injectSessionRepo } from "../adapters/session.repository";
-import { type IUserRepository, injectUserRepo } from "../adapters/user.repository";
+import { type SessionRepository, injectSessionRepo } from "../adapters/session.repository";
+import { type UserRepository, injectUserRepo } from "../adapters/user.repository";
 import { SessionEntity } from "../domain/session/session.entity";
 import { UserIdSpecification } from "../domain/user/specs/user-id.specification";
 import type { UserId } from "../domain/user/user-id.value-object";
@@ -24,8 +24,8 @@ export interface ValidatedSession {
 @singleton()
 export class SessionService {
   constructor(
-    @injectSessionRepo() private readonly sessions: ISessionRepository,
-    @injectUserRepo() private readonly users: IUserRepository,
+    @injectSessionRepo() private readonly sessions: SessionRepository,
+    @injectUserRepo() private readonly users: UserRepository,
   ) {}
 
   /** Always a brand-new session: never re-use one across sign-ins. */

@@ -1,6 +1,7 @@
 import { type DomainEventTracker, injectDomainEventTracker } from "@app/common/cqrs";
-import { type ITransactionManager, injectTransactionManager } from "@app/common/db";
+import { type TransactionManager, injectTransactionManager } from "@app/common/db";
 import { inject, singleton } from "@app/common/di";
+import { Result } from "better-result";
 
 import { toUserEntity, toUserRecord } from "../app/user.mapper";
 import type { UserSpecification } from "../domain/user/specs/user.specification";
@@ -19,11 +20,11 @@ export interface UserRecord {
   updated_at: Date;
 }
 
-export interface IUserRepository {
+export interface UserRepository {
   findOne(spec: UserSpecification): Promise<UserEntity | undefined>;
   find(spec: UserSpecification | undefined, options: { limit: number }): Promise<UserEntity[]>;
-  /** @throws {EmailAlreadyRegisteredError} when a racing sign-up hits the unique email index. */
-  insert(user: UserEntity): Promise<void>;
+  /** Err(EmailAlreadyRegisteredError) when a racing sign-up hits the unique email index. */
+  insert(user: UserEntity): Promise<Result<void, EmailAlreadyRegisteredError>>;
   update(user: UserEntity): Promise<void>;
 }
 
@@ -33,9 +34,9 @@ export const injectUserRepo = () => inject(USER_REPO);
 const UNIQUE_VIOLATION = "23505";
 
 @singleton()
-export class UserRepository implements IUserRepository {
+export class KyselyUserRepository implements UserRepository {
   constructor(
-    @injectTransactionManager() private readonly transactions: ITransactionManager,
+    @injectTransactionManager() private readonly transactions: TransactionManager,
     @injectDomainEventTracker() private readonly events: DomainEventTracker,
   ) {}
 
@@ -62,14 +63,15 @@ export class UserRepository implements IUserRepository {
     return rows.map(toUserEntity);
   }
 
-  async insert(user: UserEntity): Promise<void> {
+  async insert(user: UserEntity): Promise<Result<void, EmailAlreadyRegisteredError>> {
     this.events.track(user); // first: outside a transaction it throws before writing
     try {
       await this.transactions.getExecutor<IdentityDatabase>().insertInto(USER_TABLE).values(toUserRecord(user)).execute();
+      return Result.ok();
     } catch (cause) {
       // Only translate the expected unique violation; preserve unexpected errors unchanged.
       if ((cause as { code?: string } | null)?.code === UNIQUE_VIOLATION) {
-        throw new EmailAlreadyRegisteredError({ detectedBy: "unique-constraint", cause });
+        return Result.err(new EmailAlreadyRegisteredError({ detectedBy: "unique-constraint", cause }));
       }
       throw cause;
     }

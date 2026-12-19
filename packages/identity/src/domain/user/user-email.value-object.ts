@@ -1,5 +1,6 @@
 import { ValueObject } from "@app/common/ddd";
 import { z } from "@app/common/zod";
+import { Result } from "better-result";
 
 import { UserEmailInvalidError } from "./user.errors";
 
@@ -21,10 +22,9 @@ export class UserEmail extends ValueObject<string> {
     return this.state;
   }
 
-  static create(value: string): UserEmail {
+  static create(value: string): Result<UserEmail, UserEmailInvalidError> {
     const result = userEmailSchema.safeParse(value);
-    if (!result.success) throw new UserEmailInvalidError();
-    return new UserEmail(result.data);
+    return result.success ? Result.ok(new UserEmail(result.data)) : Result.err(new UserEmailInvalidError());
   }
 
   static rehydrate(value: string): UserEmail {

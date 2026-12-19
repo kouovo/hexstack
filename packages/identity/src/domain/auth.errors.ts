@@ -1,70 +1,75 @@
-import { DomainError } from "@app/common/ddd";
+import { TaggedError } from "better-result";
 
 import type { EmailAlreadyRegisteredError, PasswordPolicyViolationError } from "./user/user.errors";
 
-export class RateLimitedError extends DomainError<"RateLimitedError"> {
-  readonly _tag = "RateLimitedError";
+export class RateLimitedError extends TaggedError("RateLimitedError")<{
+  policy: "sign-in" | "sign-up";
+  retryAfterSeconds: number;
+  message: string;
+}> {
   readonly kind = "rate-limited";
-  readonly policy: "sign-in" | "sign-up";
-  readonly retryAfterSeconds: number;
+  readonly retryable = false;
 
   constructor(args: { policy: "sign-in" | "sign-up"; retryAfterSeconds: number }) {
-    super(
-      `${args.policy} rate limit reached; one attempt refills within ${args.retryAfterSeconds}s. The request was rejected before any password hashing.`,
-    );
-    this.policy = args.policy;
-    this.retryAfterSeconds = args.retryAfterSeconds;
+    super({
+      ...args,
+      message: `${args.policy} rate limit reached; one attempt refills within ${args.retryAfterSeconds}s. The request was rejected before any password hashing.`,
+    });
   }
 }
 
 /** Redis failed: authentication fails closed. Retrying after recovery can help. */
-export class RateLimiterUnavailableError extends DomainError<"RateLimiterUnavailableError"> {
-  readonly _tag = "RateLimiterUnavailableError";
+export class RateLimiterUnavailableError extends TaggedError("RateLimiterUnavailableError")<{
+  policy: string;
+  cause: unknown;
+  message: string;
+}> {
   readonly kind = "unavailable";
-  override readonly retryable = true;
-  readonly policy: string;
+  readonly retryable = true;
 
   constructor(args: { policy: string; cause: unknown }) {
-    super(`Rate limiter for "${args.policy}" is unavailable; the request was rejected (fail closed). Check Redis connectivity.`, {
-      cause: args.cause,
+    super({
+      ...args,
+      message: `Rate limiter for "${args.policy}" is unavailable; the request was rejected (fail closed). Check Redis connectivity.`,
     });
-    this.policy = args.policy;
   }
 }
 
 /** Explicit account existence is intentional (see README "Authentication"). */
-export class AccountNotFoundError extends DomainError<"AccountNotFoundError"> {
-  readonly _tag = "AccountNotFoundError";
+export class AccountNotFoundError extends TaggedError("AccountNotFoundError")<{ message: string }> {
   readonly kind = "not-found";
+  readonly retryable = false;
   constructor() {
-    super("Sign-in rejected: no account uses this email. No session was created.");
+    super({ message: "Sign-in rejected: no account uses this email. No session was created." });
   }
 }
 
-export class IncorrectPasswordError extends DomainError<"IncorrectPasswordError"> {
-  readonly _tag = "IncorrectPasswordError";
+export class IncorrectPasswordError extends TaggedError("IncorrectPasswordError")<{
+  userId: string;
+  message: string;
+}> {
   readonly kind = "unauthorized";
-  readonly userId: string;
+  readonly retryable = false;
   constructor(args: { userId: string }) {
-    super(`Sign-in rejected for user ${args.userId}: password did not verify. No session was created.`);
-    this.userId = args.userId;
+    super({ userId: args.userId, message: `Sign-in rejected for user ${args.userId}: password did not verify. No session was created.` });
   }
 }
 
-export class SessionUserMissingError extends DomainError<"SessionUserMissingError"> {
-  readonly _tag = "SessionUserMissingError";
+export class SessionUserMissingError extends TaggedError("SessionUserMissingError")<{
+  userId: string;
+  message: string;
+}> {
   readonly kind = "unauthorized";
-  readonly userId: string;
+  readonly retryable = false;
   constructor(args: { userId: string }) {
-    super(`Signed-in user ${args.userId} no longer exists; the client must sign in again.`);
-    this.userId = args.userId;
+    super({ userId: args.userId, message: `Signed-in user ${args.userId} no longer exists; the client must sign in again.` });
   }
 }
 
 export type SignInError = RateLimitedError | RateLimiterUnavailableError | AccountNotFoundError | IncorrectPasswordError;
 export type SignUpError = RateLimitedError | RateLimiterUnavailableError | PasswordPolicyViolationError | EmailAlreadyRegisteredError;
 
-/** Catalog for the auth transport boundary, not a checked throws declaration. */
+/** Catalog for the auth Result contracts and the transport boundary. */
 export type AuthError =
   | RateLimitedError
   | RateLimiterUnavailableError

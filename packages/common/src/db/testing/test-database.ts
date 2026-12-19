@@ -5,8 +5,8 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 
-import { createKyselyQueryBuilder, type ISqlQueryBuilder } from "../kysely";
-import { TransactionManager, type TransactionScope } from "../transaction";
+import { createKyselyQueryBuilder, type SqlQueryBuilder } from "../kysely";
+import { KyselyTransactionManager, type TransactionScope } from "../transaction";
 import { PgliteDialect } from "./pglite-dialect";
 
 /** The same migration files production applies (`pnpm db:migrate`). */
@@ -14,8 +14,8 @@ export const MIGRATIONS_FOLDER = fileURLToPath(new URL("../../../../../apps/api/
 
 export interface TestDatabase {
   pglite: PGlite;
-  queryBuilder: ISqlQueryBuilder;
-  transactions: TransactionManager;
+  queryBuilder: SqlQueryBuilder;
+  transactions: KyselyTransactionManager;
   close(): Promise<void>;
 }
 
@@ -24,7 +24,7 @@ export async function createTestDatabase(): Promise<TestDatabase> {
   const pglite = new PGlite();
   await migrate(drizzle(pglite), { migrationsFolder: MIGRATIONS_FOLDER });
   const queryBuilder = createKyselyQueryBuilder(new PgliteDialect(pglite));
-  const transactions = new TransactionManager(new AsyncLocalStorage<TransactionScope>(), queryBuilder);
+  const transactions = new KyselyTransactionManager(new AsyncLocalStorage<TransactionScope>(), queryBuilder);
   return {
     pglite,
     queryBuilder,

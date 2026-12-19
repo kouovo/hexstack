@@ -1,7 +1,7 @@
 import type { RoleValue } from "../domain/rbac/permissions";
 
 /** Public shape of a user. Deliberately has no password hash. */
-export interface IUserDTO {
+export interface UserDTO {
   id: string;
   email: string;
   role: RoleValue;
