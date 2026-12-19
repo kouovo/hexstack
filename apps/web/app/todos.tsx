@@ -1,24 +1,38 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 
 import { errorMessage, orpc, type Permissions, type Todo } from "./orpc";
 
 const FILTERS = [undefined, "open", "completed", "archived"] as const;
 type Filter = (typeof FILTERS)[number];
 
+/** The completion notification is written by the BullMQ job a few seconds after "complete". */
+const NOTIFICATION_POLL_INTERVAL_MS = 1_000;
+/** Stop polling when the job never arrives (e.g. it exhausted retries), so a broken job cannot poll forever. */
+const NOTIFICATION_POLL_MAX_MS = 60_000;
+
+const awaitsNotification = (todos: readonly Todo[] | undefined): boolean =>
+  todos?.some((todo) => todo.status === "completed" && !todo.completionNotifiedAt) ?? false;
+
 export function Todos({ permissions }: { permissions: Permissions }) {
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<Filter>(undefined);
   const [title, setTitle] = useState("");
+  const pollStartedAtMs = useRef<number | null>(null);
 
   const todos = useQuery({
     ...orpc.todo.list.queryOptions({ input: filter ? { status: filter } : {} }),
-    // The completion notification is written by the BullMQ job a few seconds after "complete";
-    // poll only while something is still waiting for it.
-    refetchInterval: (query) =>
-      query.state.data?.some((todo) => todo.status === "completed" && !todo.completionNotifiedAt) ? 1_000 : false,
+    // Poll only while something still awaits the completion notification, and only for a bounded window.
+    refetchInterval: (query) => {
+      if (!awaitsNotification(query.state.data)) {
+        pollStartedAtMs.current = null;
+        return false;
+      }
+      pollStartedAtMs.current ??= Date.now();
+      return Date.now() - pollStartedAtMs.current < NOTIFICATION_POLL_MAX_MS ? NOTIFICATION_POLL_INTERVAL_MS : false;
+    },
   });
 
   // Every mutation invalidates all todo queries (every filter), via the router-level partial key.
