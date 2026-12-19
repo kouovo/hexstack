@@ -1,4 +1,4 @@
-import { type ITransactionManager, injectTransactionManager } from "@app/common/db";
+import { type TransactionManager, injectTransactionManager } from "@app/common/db";
 import { inject, singleton } from "@app/common/di";
 
 import { toSessionEntity, toSessionRecord } from "../app/session.mapper";
@@ -15,7 +15,7 @@ export interface SessionRecord {
   created_at: Date;
 }
 
-export interface ISessionRepository {
+export interface SessionRepository {
   findById(id: string): Promise<SessionEntity | undefined>;
   insert(session: SessionEntity): Promise<void>;
   update(session: SessionEntity): Promise<void>;
@@ -29,8 +29,8 @@ export const SESSION_REPO = Symbol.for("SESSION_REPO");
 export const injectSessionRepo = () => inject(SESSION_REPO);
 
 @singleton()
-export class SessionRepository implements ISessionRepository {
-  constructor(@injectTransactionManager() private readonly transactions: ITransactionManager) {}
+export class KyselySessionRepository implements SessionRepository {
+  constructor(@injectTransactionManager() private readonly transactions: TransactionManager) {}
 
   async findById(id: string): Promise<SessionEntity | undefined> {
     const row = await this.transactions

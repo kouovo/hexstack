@@ -1,4 +1,7 @@
 import { inject } from "@app/common/di";
+import type { Result } from "better-result";
+
+import type { RateLimiterUnavailableError } from "../domain/auth.errors";
 
 /** Token bucket: `capacity` tokens, one token added back every `refillIntervalMs`. */
 export interface RateLimitPolicy {
@@ -15,11 +18,8 @@ export const SIGN_IN_RATE_LIMIT: RateLimitPolicy = { name: "sign-in", capacity: 
 export const SIGN_UP_RATE_LIMIT: RateLimitPolicy = { name: "sign-up", capacity: 10, refillIntervalMs: 60_000 };
 
 export interface RateLimiter {
-  /**
-   * Takes one token: true = allowed, false = bucket empty.
-   * @throws {RateLimiterUnavailableError} on backend failure (callers fail closed).
-   */
-  consume(policy: RateLimitPolicy, key: string): Promise<boolean>;
+  /** Takes one token: Ok(true) = allowed, Ok(false) = bucket empty; Err fails closed on backend failure. */
+  consume(policy: RateLimitPolicy, key: string): Promise<Result<boolean, RateLimiterUnavailableError>>;
 }
 
 /** Upper bound until the next token: one refill interval. */

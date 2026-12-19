@@ -5,7 +5,7 @@ import { SESSION_REFRESH_INTERVAL_MS, SESSION_TTL_MS, SessionEntity } from "./se
 
 const t0 = new Date("2024-01-01T00:00:00Z");
 const at = (ms: number) => new Date(t0.getTime() + ms);
-const start = () => SessionEntity.start({ id: "s1", userId: UserId.create("usr1"), secretHash: "ab", at: t0 });
+const start = () => SessionEntity.start({ id: "s1", userId: UserId.create("usr1").unwrap(), secretHash: "ab", at: t0 });
 
 describe(SessionEntity.name, () => {
   test("expires after the TTL", () => {

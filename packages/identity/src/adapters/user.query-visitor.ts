@@ -6,12 +6,12 @@ import type { UserIdSpecification } from "../domain/user/specs/user-id.specifica
 import type { UserPasswordHashSpecification } from "../domain/user/specs/user-password-hash.specification";
 import type { UserRoleSpecification } from "../domain/user/specs/user-role.specification";
 import type { UserEntity } from "../domain/user/user.entity";
-import type { IUserSpecVisitor } from "../domain/user/user.type";
+import type { UserSpecVisitor } from "../domain/user/user.type";
 import type { IdentityDatabase as Database, USER_TABLE } from "./identity.database";
 
 type UserTable = typeof USER_TABLE;
 
-export class UserQueryVisitor extends QueryVisitor<UserEntity, Database, UserTable> implements IUserSpecVisitor {
+export class UserQueryVisitor extends QueryVisitor<UserEntity, Database, UserTable> implements UserSpecVisitor {
   constructor(protected override readonly eb: ExpressionBuilder<Database, UserTable>) {
     super(eb);
   }

@@ -1,5 +1,6 @@
 import { ValueObject } from "@app/common/ddd";
 import { z } from "@app/common/zod";
+import { Result } from "better-result";
 
 import { PasswordPolicyViolationError } from "./user.errors";
 
@@ -20,15 +21,18 @@ export class Password extends ValueObject<string> {
     super(value);
   }
 
-  /** @throws {PasswordPolicyViolationError} with the first policy violation. */
-  static parse(value: string): Password {
+  /** Returns the first policy violation as Err. */
+  static parse(value: string): Result<Password, PasswordPolicyViolationError> {
     const result = passwordSchema.safeParse(value);
-    if (!result.success) throw new PasswordPolicyViolationError({ rule: result.error.issues[0]?.message ?? "Password is invalid" });
-    return new Password(result.data);
+    if (!result.success) {
+      return Result.err(new PasswordPolicyViolationError({ rule: result.error.issues[0]?.message ?? "Password is invalid" }));
+    }
+    return Result.ok(new Password(result.data));
   }
 
-  static create(value: string): Password {
-    return Password.parse(value);
+  /** Trusted constructor for a value that already passed {@link passwordSchema} (command boundary). */
+  static rehydrate(value: string): Password {
+    return new Password(value);
   }
 
   /** Only the PasswordHasher should read this. */

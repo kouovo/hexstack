@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 
 import { singleton } from "@app/common/di";
-import { createLogger } from "@app/common/logger";
 import type { Redis } from "@app/common/redis";
 import { injectRedisClient } from "@app/common/redis";
+import { Result } from "better-result";
 
 import type { RateLimiter, RateLimitPolicy } from "../app/rate-limiter.port";
 import { RateLimiterUnavailableError } from "../domain/auth.errors";
@@ -40,11 +40,9 @@ return allowed
 
 @singleton()
 export class RedisTokenBucketRateLimiter implements RateLimiter {
-  private readonly logger = createLogger(RedisTokenBucketRateLimiter.name);
-
   constructor(@injectRedisClient() private readonly redis: Redis) {}
 
-  async consume(policy: RateLimitPolicy, key: string): Promise<boolean> {
+  async consume(policy: RateLimitPolicy, key: string): Promise<Result<boolean, RateLimiterUnavailableError>> {
     // No raw email addresses / client IPs in Redis keys (the hash is a bucket key, not anonymisation).
     const bucket = createHash("sha256").update(key).digest("hex");
     try {
@@ -55,10 +53,10 @@ export class RedisTokenBucketRateLimiter implements RateLimiter {
         policy.capacity,
         policy.refillIntervalMs,
       );
-      return allowed === 1;
+      return Result.ok(allowed === 1);
     } catch (cause) {
-      this.logger.error({ err: cause, policy: policy.name }, "rate limiter unavailable; failing closed");
-      throw new RateLimiterUnavailableError({ policy: policy.name, cause });
+      // Fails closed; the boundary reports the failure once, with the original error as cause.
+      return Result.err(new RateLimiterUnavailableError({ policy: policy.name, cause }));
     }
   }
 }

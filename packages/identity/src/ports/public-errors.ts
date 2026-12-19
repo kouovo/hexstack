@@ -3,6 +3,7 @@ import type { PublicErrorMap } from "@app/common/errors";
 import type { AuthError } from "../domain/auth.errors";
 import type { UserError, UserValidationError } from "../domain/user/user.errors";
 
+/** Public projection of auth failures; user-facing messages never echo internal detail. */
 export const AUTH_PUBLIC_ERRORS = {
   RateLimitedError: (error) => ({
     _tag: error._tag,
@@ -30,6 +31,7 @@ export const AUTH_PUBLIC_ERRORS = {
 } satisfies PublicErrorMap<AuthError>;
 
 // Sign-up failures (including EmailAlreadyRegisteredError) are projected by the auth boundary.
+/** Public projection of user validation failures. */
 export const USER_PUBLIC_ERRORS = {
   UserIdRequiredError: (error) => ({ _tag: error._tag, message: "User ID is required." }),
   UserEmailInvalidError: (error) => ({ _tag: error._tag, message: "Enter a valid email address." }),

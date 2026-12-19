@@ -1,25 +1,25 @@
 import { DomainEventTracker } from "@app/common/cqrs";
 import { ApplicationTransactionAdapter } from "@app/common/db";
 import { createTestDatabase, type TestDatabase } from "@app/common/db/testing";
+import { Result } from "better-result";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 
-import { SignUpCommandHandler } from "../app/command/sign-up.command";
+import { SignUpCommandHandler, signUpCommand } from "../app/command/sign-up.command";
 import { SessionService } from "../app/session.service";
 import { PasswordHash } from "../domain/user/password-hash.value-object";
 import { UserEmailSpecification } from "../domain/user/specs/user-email.specification";
 import { UserIdSpecification } from "../domain/user/specs/user-id.specification";
-import { UserPasswordHashSpecification } from "../domain/user/specs/user-password-hash.specification";
 import { UserEmail } from "../domain/user/user-email.value-object";
 import { UserId } from "../domain/user/user-id.value-object";
 import { UserRole } from "../domain/user/user-role.value-object";
 import { UserEntity } from "../domain/user/user.entity";
 import { SESSION_TABLE, USER_TABLE } from "./identity.database";
-import { SessionRepository } from "./session.repository";
-import { UserRepository } from "./user.repository";
+import { KyselySessionRepository } from "./session.repository";
+import { KyselyUserRepository } from "./user.repository";
 
 let db: TestDatabase;
-let users: UserRepository;
-let sessionRows: SessionRepository;
+let users: KyselyUserRepository;
+let sessionRows: KyselySessionRepository;
 let sessions: SessionService;
 let transaction: ApplicationTransactionAdapter;
 
@@ -28,8 +28,8 @@ const noEvents = { publishMany: async () => [] };
 beforeAll(async () => {
   db = await createTestDatabase();
   transaction = new ApplicationTransactionAdapter(db.transactions);
-  users = new UserRepository(db.transactions, new DomainEventTracker(transaction, noEvents, noEvents, new Set()));
-  sessionRows = new SessionRepository(db.transactions);
+  users = new KyselyUserRepository(db.transactions, new DomainEventTracker(transaction, noEvents, noEvents, new Set()));
+  sessionRows = new KyselySessionRepository(db.transactions);
   sessions = new SessionService(sessionRows, users);
 }, 30_000);
 beforeEach(async () => {
@@ -40,28 +40,35 @@ afterAll(async () => {
 });
 
 /** A fixture without pending events, so it can be inserted outside a transaction. */
+const ok = <T, E>(result: Result<T, E>): T => {
+  if (Result.isError(result)) throw result.error;
+  return result.value;
+};
+
 const newUser = (email = "ada@example.com") => {
-  const user = UserEntity.signUp(
-    new UserEmailSpecification(UserEmail.create(email)).and(new UserPasswordHashSpecification(PasswordHash.rehydrate("$argon2id$stub"))),
-  );
+  const user = UserEntity.signUp(ok(UserEmail.create(email)), PasswordHash.rehydrate("$argon2id$stub"));
   user.clearDomainEvents();
   return user;
 };
 
 test("users round-trip and are found by id / email specs", async () => {
   const user = newUser();
-  await users.insert(user);
+  expect(await users.insert(user)).toEqual(Result.ok());
   expect((await users.findOne(new UserIdSpecification(user.id)))?.email.value).toBe("ada@example.com");
-  expect((await users.findOne(new UserEmailSpecification(UserEmail.create("ADA@example.com"))))?.id.value).toBe(user.id.value);
+  expect((await users.findOne(new UserEmailSpecification(ok(UserEmail.create("ADA@example.com")))))?.id.value).toBe(user.id.value);
   expect(await users.find(undefined, { limit: 10 })).toHaveLength(1);
 });
 
-test("the unique email index turns a racing duplicate into a thrown EmailAlreadyRegisteredError", async () => {
-  await expect(users.insert(newUser())).resolves.toBeUndefined();
-  await expect(users.insert(newUser())).rejects.toMatchObject({
-    _tag: "EmailAlreadyRegisteredError",
-    detectedBy: "unique-constraint",
-    cause: expect.objectContaining({ code: "23505" }),
+test("the unique email index turns a racing duplicate into an Err(EmailAlreadyRegisteredError)", async () => {
+  expect(await users.insert(newUser())).toEqual(Result.ok());
+  const duplicate = await users.insert(newUser());
+  expect(duplicate).toMatchObject({
+    status: "error",
+    error: {
+      _tag: "EmailAlreadyRegisteredError",
+      detectedBy: "unique-constraint",
+      cause: expect.objectContaining({ code: "23505" }),
+    },
   });
 });
 
@@ -77,7 +84,7 @@ test("a racing duplicate inside the sign-up transaction rolls back the account a
   const handler = new SignUpCommandHandler(
     users,
     { hash: async () => PasswordHash.rehydrate("$stub"), verify: async () => false },
-    { consume: async () => true },
+    { consume: async () => Result.ok(true) },
     sessions,
     transaction,
   );
@@ -87,9 +94,10 @@ test("a racing duplicate inside the sign-up transaction rolls back the account a
   const findOne = users.findOne.bind(users);
   users.findOne = async () => undefined;
   try {
-    await expect(handler.execute({ email: "ada@example.com", password: "correct horse", clientKey: "test" })).rejects.toMatchObject({
-      _tag: "EmailAlreadyRegisteredError",
-      detectedBy: "unique-constraint",
+    const result = await handler.execute(signUpCommand.parse({ email: "ada@example.com", password: "correct horse", clientKey: "test" }));
+    expect(result).toMatchObject({
+      status: "error",
+      error: { _tag: "EmailAlreadyRegisteredError", detectedBy: "unique-constraint" },
     });
   } finally {
     users.findOne = findOne;
@@ -109,8 +117,11 @@ test("the password hash round-trips as an opaque value object", async () => {
 test("role changes persist; the CHECK constraint rejects unknown roles at the database too", async () => {
   const user = newUser();
   await users.insert(user);
-  user.changeRole(UserRole.create("admin")); // records UserRoleChangedEvent: persisted in a transaction
-  await transaction.run(() => users.update(user));
+  user.changeRole(ok(UserRole.create("admin"))); // records UserRoleChangedEvent: persisted in a transaction
+  await transaction.run(async () => {
+    await users.update(user);
+    return Result.ok();
+  });
   expect((await users.findOne(new UserIdSpecification(user.id)))?.role.value).toBe("admin");
   await expect(db.pglite.exec(`UPDATE ${USER_TABLE} SET role = 'root'`)).rejects.toThrow();
 });
@@ -146,7 +157,7 @@ test("expired sessions are cleaned up; deleting a user cascades to their session
 });
 
 test("sign-up rolls back the account when creating its session fails", async () => {
-  class FailingSessionRepository extends SessionRepository {
+  class FailingSessionRepository extends KyselySessionRepository {
     override async insert(): Promise<void> {
       throw new Error("session insert failed");
     }
@@ -155,13 +166,13 @@ test("sign-up rolls back the account when creating its session fails", async () 
   const handler = new SignUpCommandHandler(
     users,
     { hash: async () => PasswordHash.rehydrate("$stub"), verify: async () => false },
-    { consume: async () => true },
+    { consume: async () => Result.ok(true) },
     failedSessions,
     transaction,
   );
-  await expect(handler.execute({ email: "ada@example.com", password: "correct horse", clientKey: "test" })).rejects.toThrow(
-    "session insert failed",
-  );
+  await expect(
+    handler.execute(signUpCommand.parse({ email: "ada@example.com", password: "correct horse", clientKey: "test" })),
+  ).rejects.toThrow("session insert failed");
   expect(await users.find(undefined, { limit: 10 })).toEqual([]);
   expect(await db.queryBuilder.selectFrom(SESSION_TABLE).selectAll().execute()).toEqual([]);
 });
@@ -173,6 +184,6 @@ test("sign-out-all removes every session of that user only", async () => {
   await sessions.start(a.id);
   await sessions.start(a.id);
   const keep = await sessions.start(b.id);
-  await sessions.revokeAll(UserId.create(a.id.value));
+  await sessions.revokeAll(ok(UserId.create(a.id.value)));
   expect(await db.queryBuilder.selectFrom(SESSION_TABLE).select("id").execute()).toEqual([{ id: keep.session.id.value }]);
 });

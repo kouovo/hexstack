@@ -1,6 +1,6 @@
 import type { UserEmail } from "../user-email.value-object";
-import type { IUserState, UserEntity } from "../user.entity";
-import type { IUserSpecVisitor } from "../user.type";
+import type { UserEntity } from "../user.entity";
+import type { UserSpecVisitor } from "../user.type";
 import { UserSpecification } from "./user.specification";
 
 export class UserEmailSpecification extends UserSpecification {
@@ -12,11 +12,7 @@ export class UserEmailSpecification extends UserSpecification {
     return user.email.equals(this.email);
   }
 
-  override create(state: IUserState): IUserState {
-    return { ...state, email: this.email };
-  }
-
-  accept(visitor: IUserSpecVisitor): void {
+  accept(visitor: UserSpecVisitor): void {
     visitor.email(this);
   }
 }

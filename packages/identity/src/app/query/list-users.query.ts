@@ -1,35 +1,40 @@
-import { defineQuery, type IRequestHandler, type RequestPayload } from "@app/common/cqrs";
+import { defineQuery, type RequestHandler, type RequestPayload } from "@app/common/cqrs";
 import { specificationBuilder } from "@app/common/ddd";
 import { singleton } from "@app/common/di";
 import { z } from "@app/common/zod";
+import { Result } from "better-result";
 
-import { type IUserRepository, injectUserRepo } from "../../adapters/user.repository";
+import { type UserRepository, injectUserRepo } from "../../adapters/user.repository";
 import { UserEmailSpecification } from "../../domain/user/specs/user-email.specification";
 import { UserEmail, userEmailSchema } from "../../domain/user/user-email.value-object";
-import type { IUserState, UserEntity } from "../../domain/user/user.entity";
-import type { IUserSpecVisitor } from "../../domain/user/user.type";
-import type { IUserDTO } from "../user.dto";
+import type { UserEntity } from "../../domain/user/user.entity";
+import type { UserSpecVisitor } from "../../domain/user/user.type";
+import type { UserDTO } from "../user.dto";
 import { toUserDTO } from "../user.mapper";
 
-export const listUsersQuery = z.object({
+/** Wire schema used by the RPC port; `partial()` lets callers omit fields. */
+export const listUsersInput = z.object({
   email: userEmailSchema.optional(),
   limit: z.number().int().min(1).max(100).default(50),
 });
 
-export type IListUsersQuery = z.input<typeof listUsersQuery>;
+/** Parsed query payload: the optional email is a value object when present. */
+export const listUsersQuery = listUsersInput.transform((input) => ({
+  ...(input.email === undefined ? {} : { email: UserEmail.rehydrate(input.email) }),
+  limit: input.limit,
+}));
 
-export const ListUsersQuery = defineQuery("user.list", listUsersQuery).returns<IUserDTO[]>();
+/** Lists users, newest-first by created_at/id, optionally filtered by exact email. */
+export const ListUsersQuery = defineQuery("user.list", listUsersQuery).returns<Result<UserDTO[], never>>();
 export type ListUsersQuery = RequestPayload<typeof ListUsersQuery>;
 
 @singleton()
-export class ListUsersQueryHandler implements IRequestHandler<typeof ListUsersQuery> {
-  constructor(@injectUserRepo() private readonly userRepo: IUserRepository) {}
+export class ListUsersQueryHandler implements RequestHandler<typeof ListUsersQuery> {
+  constructor(@injectUserRepo() private readonly userRepo: UserRepository) {}
 
-  async execute(query: ListUsersQuery): Promise<IUserDTO[]> {
-    const spec = specificationBuilder<UserEntity, IUserSpecVisitor, IUserState>()
-      .add(query.email, UserEmail.create, UserEmailSpecification)
-      .build();
+  async execute(query: ListUsersQuery): Promise<Result<UserDTO[], never>> {
+    const spec = specificationBuilder<UserEntity, UserSpecVisitor>().addValue(query.email, UserEmailSpecification).build();
     const users = await this.userRepo.find(spec, { limit: query.limit });
-    return users.map(toUserDTO);
+    return Result.ok(users.map(toUserDTO));
   }
 }

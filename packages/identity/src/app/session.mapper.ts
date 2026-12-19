@@ -2,11 +2,6 @@ import type { SessionRecord } from "../adapters/session.repository";
 import { SessionEntity, SessionId } from "../domain/session/session.entity";
 import { UserId } from "../domain/user/user-id.value-object";
 
-export interface ISessionDTO {
-  id: string;
-  expiresAt: string;
-}
-
 export function toSessionEntity(record: SessionRecord): SessionEntity {
   return SessionEntity.rehydrate({
     id: SessionId.rehydrate(record.id),
@@ -27,8 +22,4 @@ export function toSessionRecord(session: SessionEntity): SessionRecord {
     refreshed_at: session.refreshedAt,
     created_at: session.createdAt,
   };
-}
-
-export function toSessionDTO(session: SessionEntity): ISessionDTO {
-  return { id: session.id.value, expiresAt: session.expiresAt.toISOString() };
 }

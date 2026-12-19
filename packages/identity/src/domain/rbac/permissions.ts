@@ -31,11 +31,9 @@ export const rolePermissions = {
   },
 } as const satisfies Record<RoleValue, Permissions>;
 
-/** Unknown roles get nothing. */
-export function roleHasPermissions(role: string, required: RequiredPermissions): boolean {
-  const parsed = roleSchema.safeParse(role);
-  if (!parsed.success) return false;
-  const granted: Permissions = rolePermissions[parsed.data];
+/** Every permission in `required` must be granted to the parsed role. */
+export function roleHasPermissions(role: RoleValue, required: RequiredPermissions): boolean {
+  const granted: Permissions = rolePermissions[role];
   return Object.entries(required).every(([resource, actions]) => {
     const allowed = (granted[resource as PermissionResource] ?? []) as readonly string[];
     return (actions ?? []).every((action) => allowed.includes(action));
