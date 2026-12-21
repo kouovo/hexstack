@@ -2,7 +2,7 @@ import { PassThrough } from "node:stream";
 
 import { MEDIATOR } from "@app/common/cqrs";
 import type { InjectionToken } from "@app/common/di";
-import { AssignRoleCommand, USER_REPO } from "@app/identity";
+import { AssignRoleCommand, ListUsersQuery } from "@app/identity";
 import { PasswordHash, UserEmail, UserEntity } from "@app/identity";
 import { Result } from "better-result";
 import { expect, test, vi } from "vitest";
@@ -13,10 +13,13 @@ import { createCli } from "../create-cli";
 function setup(found = true) {
   const user = UserEntity.signUp(UserEmail.create("ada@example.com").unwrap(), PasswordHash.rehydrate("$stub"));
   const execute = vi.fn(async () => Result.ok({ id: user.id.value, email: user.email.value, role: "admin" }));
-  const findOne = vi.fn(async () => (found ? user : undefined));
+  const query = vi.fn(async () =>
+    Result.ok(
+      found ? [{ id: user.id.value, email: user.email.value, role: "member", createdAt: new Date(0), updatedAt: new Date(0) }] : [],
+    ),
+  );
   const resolve = vi.fn(async (token: InjectionToken<unknown>): Promise<unknown> => {
-    if (token === USER_REPO) return { findOne };
-    if (token === MEDIATOR) return { execute };
+    if (token === MEDIATOR) return { execute, query };
     throw new Error("Unexpected service");
   });
   const stdout = new PassThrough();
@@ -34,13 +37,13 @@ function setup(found = true) {
       stdout,
       stderr,
     });
-  return { user, run, execute, findOne, resolve, output: () => output };
+  return { user, run, execute, query, resolve, output: () => output };
 }
 
 test("an operator can promote an existing account, without outputting secrets", async () => {
   const s = setup();
   expect(await s.run("ADA@example.com", "admin", "--json")).toBe(0);
-  expect(s.findOne).toHaveBeenCalled();
+  expect(s.query).toHaveBeenCalledWith(ListUsersQuery, { email: "ada@example.com", limit: 1 });
   expect(s.execute).toHaveBeenCalledWith(AssignRoleCommand, expect.objectContaining({ userId: s.user.id.value, role: "admin" }));
   expect(s.output()).toContain('"role":"admin"');
   expect(s.output()).not.toContain("password");

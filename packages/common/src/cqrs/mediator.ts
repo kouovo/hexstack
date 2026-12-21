@@ -3,8 +3,6 @@ import type { AnyRequestDefinition, Mediator, RequestPayload, RequestResult } fr
 import { type DependencyContainer, inject, type InjectionToken } from "../di";
 
 export {
-  defineCommand,
-  defineQuery,
   HandlerNotFoundError,
   InvalidRequestError,
   Mediator,
@@ -13,6 +11,8 @@ export {
   type RequestPayload,
   type RequestResult,
 } from "@millstream/cqrs/mediator";
+
+export * from "./definition";
 
 export const MEDIATOR = Symbol.for("MEDIATOR");
 export const injectMediator = () => inject(MEDIATOR);

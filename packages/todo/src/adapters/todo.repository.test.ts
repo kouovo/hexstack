@@ -95,7 +95,7 @@ test("round-trips an entity through the table", async () => {
   const loaded = await repo.findOne(new TodoIdSpecification(todo.id));
   expect(loaded?.title.value).toBe("persist me");
   expect(loaded?.status.value).toBe("open");
-  expect(await repo.find(undefined, { limit: 10 })).toHaveLength(1);
+  expect(loaded?.title.value).toBe("persist me");
 });
 
 test("toTodoRecord -> SQL -> toTodoEntity round-trips every column", async () => {
@@ -107,25 +107,26 @@ test("toTodoRecord -> SQL -> toTodoEntity round-trips every column", async () =>
   expect(toTodoRecord(loaded!)).toEqual(toTodoRecord(todo));
 });
 
-const ids = async (spec: Parameters<TodoRepository["find"]>[0]) =>
-  (await repo.find(spec, { limit: 10 })).map((todo) => todo.title.value).toSorted();
+const at = (second: number) => new Date(Date.UTC(2024, 0, 1, 0, 0, second));
 
 test("specifications are translated to SQL, including and / or / not", async () => {
-  const [a, b, c] = ["a", "b", "c"].map((title) => TodoEntity.create(ok(TodoTitle.create(title))));
-  for (const todo of [a!, b!, c!]) await write(() => repo.insert(todo));
-  b!.complete().unwrap();
-  await write(() => repo.updateIfStatus(b!, "open"));
+  const a = TodoEntity.create(ok(TodoTitle.create("a")), at(1));
+  const b = TodoEntity.create(ok(TodoTitle.create("b")), at(2));
+  const c = TodoEntity.create(ok(TodoTitle.create("c")), at(3));
+  for (const todo of [a, b, c]) await write(() => repo.insert(todo));
+  b.complete(at(2)).unwrap();
+  await write(() => repo.updateIfStatus(b, "open"));
 
   const isOpen = new TodoStatusSpecification(TodoStatus.open());
-  const isA = new TodoIdSpecification(a!.id);
+  const isA = new TodoIdSpecification(a.id);
+  const isCompleted = new TodoStatusSpecification(ok(TodoStatus.create("completed")));
 
-  expect(await ids(undefined)).toEqual(["a", "b", "c"]);
-  expect(await ids(isOpen)).toEqual(["a", "c"]);
-  expect(await ids(isOpen.not())).toEqual(["b"]);
-  expect(await ids(isOpen.and(isA))).toEqual(["a"]);
-  expect(await ids(isA.or(new TodoStatusSpecification(ok(TodoStatus.create("completed")))))).toEqual(["a", "b"]);
+  expect((await repo.findOne(isOpen))?.title.value).toBe("c");
+  expect((await repo.findOne(isOpen.not()))?.title.value).toBe("b");
+  expect((await repo.findOne(isOpen.and(isA)))?.title.value).toBe("a");
+  expect((await repo.findOne(isA.or(isCompleted)))?.title.value).toBe("b");
   // The same spec evaluated in memory agrees with the SQL translation.
-  expect([a!, b!, c!].filter((todo) => isOpen.not().isSatisfiedBy(todo)).map((todo) => todo.title.value)).toEqual(["b"]);
+  expect([a, b, c].filter((todo) => isOpen.not().isSatisfiedBy(todo)).map((todo) => todo.title.value)).toEqual(["b"]);
 });
 
 test("updateIfStatus only wins against the expected stored status", async () => {

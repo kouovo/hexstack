@@ -38,7 +38,7 @@ Specifications: `TodoIdSpecification`, `TodoTitleSpecification`, `TodoStatusSpec
 | `ListTodosQuery`      | `todo.list`     | `todo:read`     | [list-todos.query.ts](../packages/todo/src/app/query/list-todos.query.ts)               |
 
 All return [`TodoDTO`](../packages/todo/src/app/todo.dto.ts) (`ListTodosQuery`: an array). `ListTodosQuery` reads
-via the repository and its specifications.
+through `TodoReader`, which maps table rows directly to DTOs without loading aggregates.
 
 ### Events
 
@@ -134,14 +134,14 @@ The steps below add an `invoice` context. Copy from `packages/todo` and delete w
    - `invoice.repository.ts`: the `InvoiceRepository` interface, `InvoiceRecord`, the `INVOICE_REPO` token and the
      `KyselyInvoiceRepository` class, querying through `transactions.getExecutor<InvoiceDatabase>()`.
    - A `QueryVisitor` subclass for its specifications.
-5. **Ports** (`src/ports/`). `rpc.ts` with procedures built from `rpcQuery` / `rpcMutation` and
-   `.meta({ permissions: { invoice: ["read"] } })`; `events.ts` with the subscriptions; `public-errors.ts` with a
-   `PublicErrorMap` that `satisfies` the context's error union.
-6. **Service** (`src/service/invoice.context.ts`). Export a `BoundedContext` with `registerAdapters`, `handlers`,
-   `subscriptions` and `publicErrors`. Export it, the router and the types other packages need from `src/index.ts`.
-7. **Permissions.** Add the `invoice` resource to `statements` and grant it in `rolePermissions` in
-   [identity's permissions.ts](../packages/identity/src/domain/rbac/permissions.ts). The contract test fails if a
-   procedure requires a permission that is not declared there.
+5. **Ports** (`src/ports/`). `rpc.ts` with procedures built from `rpcQuery` / `rpcMutation`; `events.ts` with the
+   subscriptions; `public-errors.ts` with a `PublicErrorMap` that `satisfies` the context's error union.
+6. **Service** (`src/service/invoice.context.ts`). Export a `BoundedContext` with `registerAdapters`, `permissions`,
+   `handlers`, `subscriptions` and `publicErrors`. Export it, the router and the types other packages need from `src/index.ts`.
+7. **Permissions.** Declare the `invoice` resource, its actions and its role grants in the context's own
+   `domain/invoice/permissions.ts`, and pass that declaration as `permissions` on the context. Declare each command and
+   query's access on its `defineCommand` / `defineQuery` call (`{ permissions: … }` or `{ public: true }`). The contract
+   test fails if a use case has no declaration or requires an undeclared permission.
 8. **Composition.** Add `invoiceContext` to [apps/api/src/contexts.ts](../apps/api/src/contexts.ts) and
    [apps/cli/src/contexts.ts](../apps/cli/src/contexts.ts), the router to
    [api-contract/src/router.ts](../packages/api-contract/src/router.ts), and `@app/invoice` to the dependencies of
@@ -149,4 +149,5 @@ The steps below add an `invoice` context. Copy from `packages/todo` and delete w
 9. **Migration.** `pnpm db:generate --name add_invoice`; drizzle-kit picks up every `packages/*/src/adapters/*.schema.ts`.
 10. **Client.** The web app gets `orpc.invoice.*` from the router type; no code generation.
 
-New procedures require a signed-in caller unless marked `public: true`.
+New procedures require a signed-in caller unless marked `public: true`; permissions are declared on the use cases they
+dispatch, so REST/CLI/jobs share the same check.

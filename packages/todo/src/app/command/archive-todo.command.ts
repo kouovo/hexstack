@@ -22,7 +22,9 @@ export const archiveTodoCommand = archiveTodoInput.transform((input) => ({
 }));
 
 /** Archives a todo (admin permission); records the previous status on the event. */
-export const ArchiveTodoCommand = defineCommand("todo.archive", archiveTodoCommand).returns<Result<TodoDTO, ChangeTodoStatusError>>();
+export const ArchiveTodoCommand = defineCommand("todo.archive", archiveTodoCommand, { permissions: { todo: ["archive"] } }).returns<
+  Result<TodoDTO, ChangeTodoStatusError>
+>();
 export type ArchiveTodoCommand = RequestPayload<typeof ArchiveTodoCommand>;
 
 @singleton()

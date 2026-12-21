@@ -4,6 +4,7 @@ import { outboxEventNames } from "@app/common/events";
 import { Result } from "better-result";
 import { describe, expect, test, vi } from "vitest";
 
+import type { TodoReader } from "../adapters/todo.reader";
 import type { TodoRepository } from "../adapters/todo.repository";
 import { TodoCompletedEvent } from "../domain/todo/events/todo-completed.event";
 import type { TodoSpecification } from "../domain/todo/specs/todo.specification";
@@ -16,6 +17,7 @@ import { CompleteTodoCommandHandler, completeTodoCommand } from "./command/compl
 import { CreateTodoCommandHandler, createTodoCommand } from "./command/create-todo.command";
 import { NotifyTodoCompletedEventHandler } from "./event/notify-todo-completed-event.handler";
 import { ListTodosQueryHandler, listTodosQuery } from "./query/list-todos.query";
+import { toTodoDTO } from "./todo.mapper";
 
 const ok = <T, E>(result: Result<T, E>): T => {
   if (Result.isError(result)) throw result.error;
@@ -35,10 +37,6 @@ class InMemoryTodoRepository implements TodoRepository {
   }
   async findOne(spec: TodoSpecification) {
     return [...this.rows.values()].map((row) => row.todo).find((todo) => spec.isSatisfiedBy(todo));
-  }
-  async find(spec: TodoSpecification | undefined, { limit }: { limit: number }) {
-    const todos = [...this.rows.values()].map((row) => row.todo);
-    return (spec ? todos.filter((todo) => spec.isSatisfiedBy(todo)) : todos).slice(0, limit);
   }
   async updateIfStatus(todo: TodoEntity, expected: TodoStatusValue) {
     const row = this.rows.get(todo.id.value);
@@ -63,7 +61,16 @@ function setup() {
   const repo = new InMemoryTodoRepository(new DomainEventTracker(transaction, outbox, eventBus, outboxEventNames(TODO_SUBSCRIPTIONS)));
   const create = new CreateTodoCommandHandler(repo, transaction);
   const complete = new CompleteTodoCommandHandler(repo, transaction);
-  const list = new ListTodosQueryHandler(repo);
+  const reader: TodoReader = {
+    list: async ({ status, limit }) =>
+      [...repo.rows.values()]
+        .map(({ todo }) => todo)
+        .filter((todo) => status === undefined || todo.status.value === status)
+        .toSorted((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(0, limit)
+        .map(toTodoDTO),
+  };
+  const list = new ListTodosQueryHandler(reader);
   return {
     repo,
     order,

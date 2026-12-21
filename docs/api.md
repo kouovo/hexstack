@@ -32,7 +32,8 @@ Middleware, in order:
 | [authenticate](../packages/identity/src/ports/http.ts)                         | Session cookie → principal; sliding refresh; clears invalid cookies; `Cache-Control: no-store`      |
 | `timing`                                                                      | `Server-Timing` header                                                                              |
 
-`authenticate` never rejects a request; procedures and handlers decide whether a principal is required.
+`authenticate` never rejects a request; procedures only require a signed-in caller unless marked public, and use cases
+declare their permissions (enforced by the mediator).
 
 ## RPC procedures
 
@@ -40,11 +41,12 @@ Procedures are built with [`rpcQuery` / `rpcMutation`](../packages/common/src/rp
 
 | Meta                                   | Effect                                                                  |
 | -------------------------------------- | ----------------------------------------------------------------------- |
-| (none)                                 | Requires a signed-in caller (401 otherwise)                             |
+| (none)                                 | Requires a signed-in caller (401 otherwise); permissions are enforced by the use case |
 | `public: true`                         | No sign-in required                                                     |
-| `permissions: { todo: ["complete"] }`  | Requires every listed permission (403 otherwise)                        |
 
-`rpcQuery` is served on GET, `rpcMutation` on POST; `StrictGetMethodPlugin` rejects GET calls to mutations.
+`rpcQuery` is served on GET, `rpcMutation` on POST; `StrictGetMethodPlugin` rejects GET calls to mutations. The
+"Access" column below lists the permissions the backing use case declares; the mediator enforces them for every entry
+point.
 
 | Procedure            | Type     | Access            | Input                                         | Output                  |
 | -------------------- | -------- | ----------------- | --------------------------------------------- | ----------------------- |
@@ -84,9 +86,9 @@ A hand-written adapter for the same `ListTodosQuery` as `todo.list`.
 | 403 `{ "_tag": "ForbiddenError" }`    | Role lacks `todo:read`                  |
 | 400 `{ "_tag": "InvalidInput" }`          | `status` or `limit` fails the schema    |
 
-Hono routes do not run oRPC middleware, so the handler calls `authorize({ todo: ["read"] })` from
-[`@app/common/auth`](../packages/common/src/auth/authorization.ts) itself and reports an `Err` through
-`projectPublicError` / `reportHttpError`. Any non-RPC route must do the same.
+Hono routes do not run oRPC middleware, but the route dispatches the same `ListTodosQuery` through the mediator, so the
+use case's declared `todo:read` permission is enforced there. Expected failures project through the public error
+catalog (`reportHttpError`).
 
 ## Calling the API with curl
 

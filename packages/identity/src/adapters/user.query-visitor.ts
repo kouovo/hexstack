@@ -3,7 +3,6 @@ import type { ExpressionBuilder } from "kysely";
 
 import type { UserEmailSpecification } from "../domain/user/specs/user-email.specification";
 import type { UserIdSpecification } from "../domain/user/specs/user-id.specification";
-import type { UserPasswordHashSpecification } from "../domain/user/specs/user-password-hash.specification";
 import type { UserRoleSpecification } from "../domain/user/specs/user-role.specification";
 import type { UserEntity } from "../domain/user/user.entity";
 import type { UserSpecVisitor } from "../domain/user/user.type";
@@ -26,10 +25,6 @@ export class UserQueryVisitor extends QueryVisitor<UserEntity, Database, UserTab
 
   email(spec: UserEmailSpecification): void {
     this.addCond(this.eb("email", "=", spec.email.value));
-  }
-
-  passwordHash(spec: UserPasswordHashSpecification): void {
-    this.addCond(this.eb("password_hash", "=", spec.passwordHash.value));
   }
 
   role(spec: UserRoleSpecification): void {

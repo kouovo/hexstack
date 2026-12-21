@@ -4,12 +4,16 @@ import { container } from "../di";
 import { z } from "../zod";
 import { bindHandler, defineCommand, defineQuery, InvalidRequestError, Mediator } from "./mediator";
 
-const SignUpCommand = defineCommand("test.sign-up", z.object({ email: z.string(), password: z.string(), clientKey: z.string() })).returns<{
+const SignUpCommand = defineCommand("test.sign-up", z.object({ email: z.string(), password: z.string(), clientKey: z.string() }), {
+  public: true,
+}).returns<{
   user: object;
   token: string;
   expiresAt: Date;
 }>();
-const ListTodosQuery = defineQuery("test.list", z.object({ limit: z.number().int().min(1).default(50) })).returns<unknown[]>();
+const ListTodosQuery = defineQuery("test.list", z.object({ limit: z.number().int().min(1).default(50) }), { public: true }).returns<
+  unknown[]
+>();
 
 function setup() {
   const c = container.createChildContainer();

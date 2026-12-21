@@ -25,7 +25,9 @@ export const assignRoleCommand = assignRoleInput.transform((input) => ({
   role: UserRole.rehydrate(input.role),
 }));
 
-export const AssignRoleCommand = defineCommand("user.assign-role", assignRoleCommand).returns<Result<UserDTO, NotFoundError>>();
+export const AssignRoleCommand = defineCommand("user.assign-role", assignRoleCommand, { permissions: { user: ["assignRole"] } }).returns<
+  Result<UserDTO, NotFoundError>
+>();
 export type AssignRoleCommand = RequestPayload<typeof AssignRoleCommand>;
 
 /** Takes effect on the user's next request: the role is read from the user row, not the session. */

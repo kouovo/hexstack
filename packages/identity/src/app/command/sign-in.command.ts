@@ -27,7 +27,7 @@ export const signInCommand = signInInput.transform((input) => ({
 }));
 
 /** Signs in with email and password and starts a fresh session. */
-export const SignInCommand = defineCommand("auth.sign-in", signInCommand).returns<Result<AuthResult, SignInError>>();
+export const SignInCommand = defineCommand("auth.sign-in", signInCommand, { public: true }).returns<Result<AuthResult, SignInError>>();
 export type SignInCommand = RequestPayload<typeof SignInCommand>;
 
 /** Returns RateLimitedError, RateLimiterUnavailableError, AccountNotFoundError or IncorrectPasswordError as Err values. */

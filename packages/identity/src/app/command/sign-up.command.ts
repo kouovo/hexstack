@@ -38,7 +38,7 @@ export const signUpCommand = signUpFields
   }));
 
 /** Registers a new member and starts their first session; rate-limited per client key. */
-export const SignUpCommand = defineCommand("auth.sign-up", signUpCommand).returns<Result<AuthResult, SignUpError>>();
+export const SignUpCommand = defineCommand("auth.sign-up", signUpCommand, { public: true }).returns<Result<AuthResult, SignUpError>>();
 export type SignUpCommand = RequestPayload<typeof SignUpCommand>;
 
 /** Returns RateLimitedError, EmailAlreadyRegisteredError or RateLimiterUnavailableError as Err values. */

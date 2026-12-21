@@ -1,12 +1,33 @@
+import { composeAuthorizationPolicy } from "@app/common/auth";
 import { registerApplication } from "@app/common/bootstrap";
 import { type RequestPrincipal, requestContextStorage } from "@app/common/context";
+import { requestAuthOf } from "@app/common/cqrs";
 import { APPLICATION_TRANSACTION_PORT } from "@app/common/cqrs";
 import { FakeApplicationTransaction } from "@app/common/cqrs/testing";
 import { container } from "@app/common/di";
 import { DOMAIN_EVENT_OUTBOX } from "@app/common/events";
-import { identityContext, type UserRepository, PASSWORD_HASHER, RATE_LIMITER, SESSION_REPO, statements, USER_REPO } from "@app/identity";
+import {
+  IDENTITY_HANDLERS,
+  identityContext,
+  identityPermissionDeclaration,
+  PASSWORD_HASHER,
+  RATE_LIMITER,
+  SESSION_REPO,
+  type UserReader,
+  type UserRepository,
+  USER_READER,
+  USER_REPO,
+} from "@app/identity";
 import { PasswordHash, UserEmail, UserEntity, UserId, UserRole } from "@app/identity";
-import { type TodoRepository, TODO_REPO, todoContext } from "@app/todo";
+import {
+  TODO_HANDLERS,
+  type TodoReader,
+  type TodoRepository,
+  TODO_READER,
+  TODO_REPO,
+  todoContext,
+  todoPermissionDeclaration,
+} from "@app/todo";
 import type { TodoEntity } from "@app/todo";
 import { createRouterClient } from "@orpc/server";
 import { Result } from "better-result";
@@ -18,20 +39,47 @@ const todos = new Map<string, TodoEntity>();
 const todoRepo: TodoRepository = {
   insert: async (todo) => void todos.set(todo.id.value, todo),
   findOne: async (spec) => [...todos.values()].find((todo) => spec.isSatisfiedBy(todo)),
-  find: async (spec) => [...todos.values()].filter((todo) => !spec || spec.isSatisfiedBy(todo)),
   updateIfStatus: async () => true,
   markCompletionNotified: async () => true,
+};
+const todoReader: TodoReader = {
+  list: async ({ status, limit }) =>
+    [...todos.values()]
+      .filter((todo) => status === undefined || todo.status.value === status)
+      .slice(-limit)
+      .toReversed()
+      .map((todo) => ({
+        id: todo.id.value,
+        title: todo.title.value,
+        status: todo.status.value,
+        completedAt: todo.completedAt?.toISOString() ?? null,
+        completionNotifiedAt: todo.completionNotifiedAt?.toISOString() ?? null,
+        createdAt: todo.createdAt.toISOString(),
+        updatedAt: todo.updatedAt.toISOString(),
+      })),
 };
 
 const users = new Map<string, UserEntity>();
 const userRepo: UserRepository = {
   findOne: async (spec) => [...users.values()].find((user) => spec.isSatisfiedBy(user)),
-  find: async (spec) => [...users.values()].filter((user) => !spec || spec.isSatisfiedBy(user)),
   insert: async (user) => {
     users.set(user.id.value, user);
     return Result.ok();
   },
   update: async (user) => void users.set(user.id.value, user),
+};
+const userReader: UserReader = {
+  list: async ({ email, limit }) =>
+    [...users.values()]
+      .filter((user) => email === undefined || user.email.value === email)
+      .slice(0, limit)
+      .map((user) => ({ id: user.id.value, email: user.email.value, role: user.role.value, createdAt: user.createdAt.toISOString() })),
+  findById: async (id) => {
+    const user = users.get(id);
+    return user
+      ? { id: user.id.value, email: user.email.value, role: user.role.value, createdAt: user.createdAt.toISOString() }
+      : undefined;
+  },
 };
 
 function seedUser(role: string): RequestPrincipal {
@@ -49,7 +97,9 @@ function seedUser(role: string): RequestPrincipal {
 
 beforeAll(() => {
   container.register(TODO_REPO, { useValue: todoRepo });
+  container.register(TODO_READER, { useValue: todoReader });
   container.register(USER_REPO, { useValue: userRepo });
+  container.register(USER_READER, { useValue: userReader });
   container.register(DOMAIN_EVENT_OUTBOX, { useValue: { publishMany: vi.fn(async () => []) } });
   // Sign-up/sign-in over HTTP (cookies, CSRF) are covered in apps/api/src/app.test.ts.
   container.register(PASSWORD_HASHER, { useValue: {} });
@@ -165,16 +215,28 @@ describe("todo status changes: domain Err results -> oRPC boundary", () => {
 });
 
 describe("permission catalog", () => {
-  type Node = { "~orpc"?: { meta: { public?: boolean; permissions?: Record<string, readonly string[]> } } } & Record<string, unknown>;
-  const procedures = (node: Node, path: string[] = []): [string, Node][] =>
-    node["~orpc"] ? [[path.join("."), node]] : Object.entries(node).flatMap(([key, child]) => procedures(child as Node, [...path, key]));
-
-  test("every permission a procedure requires is declared by the identity context's RBAC catalog", () => {
-    const catalog: Record<string, readonly string[]> = statements;
-    for (const [path, procedure] of procedures(router as unknown as Node)) {
-      for (const [resource, actions] of Object.entries(procedure["~orpc"]?.meta.permissions ?? {})) {
-        for (const action of actions) expect(catalog[resource] ?? [], `${path} requires ${resource}:${action}`).toContain(action);
+  test("every bound use case declares auth, and required permissions exist in the context catalogs", () => {
+    const declarations = [identityPermissionDeclaration, todoPermissionDeclaration];
+    const statements: Record<string, readonly string[]> = Object.assign({}, ...declarations.map(({ statements }) => statements));
+    for (const handler of [...IDENTITY_HANDLERS, ...TODO_HANDLERS]) {
+      const auth = requestAuthOf(handler.definition);
+      expect(auth, `${handler.definition.name} has no auth declaration`).toBeDefined();
+      if (!auth || "public" in auth) continue;
+      for (const [resource, actions] of Object.entries(auth.permissions)) {
+        for (const action of actions ?? []) {
+          expect(statements[resource] ?? [], `${handler.definition.name} requires ${resource}:${action}`).toContain(action);
+        }
       }
     }
+  });
+
+  test("the composed policy grants each role only its declared permissions", () => {
+    const policy = composeAuthorizationPolicy([identityPermissionDeclaration, todoPermissionDeclaration]);
+    expect(policy.roleHasPermissions("viewer", { todo: ["read"] })).toBe(true);
+    expect(policy.roleHasPermissions("viewer", { todo: ["create"] })).toBe(false);
+    expect(policy.roleHasPermissions("member", { todo: ["complete"] })).toBe(true);
+    expect(policy.roleHasPermissions("member", { user: ["list"] })).toBe(false);
+    expect(policy.roleHasPermissions("admin", { todo: ["archive"], user: ["assignRole"] })).toBe(true);
+    expect(policy.roleHasPermissions("ghost", {})).toBe(false);
   });
 });

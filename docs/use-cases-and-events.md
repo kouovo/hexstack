@@ -17,8 +17,12 @@ result type. The definition is also the payload type its handler receives.
 ```ts
 export const createTodoInput = z.object({ title: todoTitleSchema });
 export const createTodoCommand = createTodoInput.transform((input) => ({ title: TodoTitle.rehydrate(input.title) }));
-export const CreateTodoCommand = defineCommand("todo.create", createTodoCommand).returns<Result<TodoDTO, never>>();
-export const ListTodosQuery = defineQuery("todo.list", listTodosQuery).returns<Result<TodoDTO[], NotFoundError>>();
+export const CreateTodoCommand = defineCommand("todo.create", createTodoCommand, {
+  permissions: { todo: ["create"] },
+}).returns<Result<TodoDTO, never>>();
+export const ListTodosQuery = defineQuery("todo.list", listTodosQuery, {
+  permissions: { todo: ["read"] },
+}).returns<Result<TodoDTO[], NotFoundError>>();
 ```
 
 The wire schema (`createTodoInput`) is what an RPC port validates; the command schema transforms the validated input
@@ -32,6 +36,7 @@ into domain value objects, so handlers receive parsed types and never re-validat
 | Every handler of a context is listed in its `app/app.ts` with `handle(Definition, Handler)`                       |
 | Ports call `mediator.execute(Command, input)` / `mediator.query(Query, input)`, never a handler directly          |
 | The mediator validates the input against the schema (applying defaults) before the handler runs                   |
+| Every definition declares its auth (`{ permissions: … }` or `{ public: true }`); the mediator enforces it before the handler |
 
 The mediator is in-process dispatch (DI token `MEDIATOR`), not a message bus. millstream's `InvalidRequestError` and
 `HandlerNotFoundError` are not domain errors and surface as 500; transports validate input before dispatching.

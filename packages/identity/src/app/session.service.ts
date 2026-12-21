@@ -1,12 +1,11 @@
 import { inject, singleton } from "@app/common/di";
 
 import { type SessionRepository, injectSessionRepo } from "../adapters/session.repository";
-import { type UserRepository, injectUserRepo } from "../adapters/user.repository";
+import { type UserReader, injectUserReader } from "../adapters/user.reader";
 import { SessionEntity } from "../domain/session/session.entity";
-import { UserIdSpecification } from "../domain/user/specs/user-id.specification";
 import type { UserId } from "../domain/user/user-id.value-object";
-import type { UserEntity } from "../domain/user/user.entity";
 import { generateSessionToken, parseSessionToken, secretHashMatches } from "./session-token";
+import type { UserDTO } from "./user.dto";
 
 export interface StartedSession {
   session: SessionEntity;
@@ -15,7 +14,7 @@ export interface StartedSession {
 }
 
 export interface ValidatedSession {
-  user: UserEntity;
+  user: UserDTO;
   session: SessionEntity;
   /** True when the expiry slid forward; the caller should re-issue the cookie. */
   refreshed: boolean;
@@ -25,7 +24,7 @@ export interface ValidatedSession {
 export class SessionService {
   constructor(
     @injectSessionRepo() private readonly sessions: SessionRepository,
-    @injectUserRepo() private readonly users: UserRepository,
+    @injectUserReader() private readonly users: UserReader,
   ) {}
 
   /** Always a brand-new session: never re-use one across sign-ins. */
@@ -48,7 +47,7 @@ export class SessionService {
       return null;
     }
 
-    const user = await this.users.findOne(new UserIdSpecification(session.userId));
+    const user = await this.users.findById(session.userId.value);
     if (!user) return null;
 
     const refreshed = session.refreshIfDue(now);

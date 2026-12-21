@@ -22,7 +22,6 @@ export interface UserRecord {
 
 export interface UserRepository {
   findOne(spec: UserSpecification): Promise<UserEntity | undefined>;
-  find(spec: UserSpecification | undefined, options: { limit: number }): Promise<UserEntity[]>;
   /** Err(EmailAlreadyRegisteredError) when a racing sign-up hits the unique email index. */
   insert(user: UserEntity): Promise<Result<void, EmailAlreadyRegisteredError>>;
   update(user: UserEntity): Promise<void>;
@@ -46,21 +45,11 @@ export class KyselyUserRepository implements UserRepository {
       .selectFrom(USER_TABLE)
       .selectAll()
       .where((eb) => new UserQueryVisitor(eb).$where(spec))
-      .executeTakeFirst();
-    return row ? toUserEntity(row) : undefined;
-  }
-
-  async find(spec: UserSpecification | undefined, { limit }: { limit: number }): Promise<UserEntity[]> {
-    const rows = await this.transactions
-      .getExecutor<IdentityDatabase>()
-      .selectFrom(USER_TABLE)
-      .selectAll()
-      .where((eb) => new UserQueryVisitor(eb).$where(spec))
       .orderBy("created_at", "asc")
       .orderBy("id", "asc")
-      .limit(limit)
-      .execute();
-    return rows.map(toUserEntity);
+      .limit(1)
+      .executeTakeFirst();
+    return row ? toUserEntity(row) : undefined;
   }
 
   async insert(user: UserEntity): Promise<Result<void, EmailAlreadyRegisteredError>> {

@@ -1,7 +1,7 @@
 import { ValueObject } from "@app/common/ddd";
 import { Result } from "better-result";
 
-import { type Permissions, roleHasPermissions, roleSchema, type RoleValue } from "../rbac/permissions";
+import { roleSchema, type RoleValue } from "../rbac/permissions";
 import { UserRoleInvalidError } from "./user.errors";
 
 export class UserRole extends ValueObject<RoleValue> {
@@ -32,9 +32,5 @@ export class UserRole extends ValueObject<RoleValue> {
   /** Trusted constructor for an already-parsed role (persisted rows, boundary parsers); does not re-validate. */
   static rehydrate(value: RoleValue): UserRole {
     return new UserRole(value);
-  }
-
-  can(required: Permissions): boolean {
-    return roleHasPermissions(this.value, required);
   }
 }

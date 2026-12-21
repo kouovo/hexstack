@@ -89,7 +89,7 @@ live in separate subpaths, so importing a port never loads its driver.
 | `errors`                                                  | Common errors, `PublicErrorMap`, `PublicErrorCatalog`, `HTTP_STATUS`, `projectPublicError` |
 | `di`, `env`, `env/client`, `logger`, `zod`                | tsyringe, validated environment, pino logger, Zod                                 |
 | `context`                                                 | Request-scoped `AsyncLocalStorage`: request id, client address, principal         |
-| `auth`                                                    | `Permissions`, `AuthorizationPolicy` port, Result-returning `currentPrincipal()`, `authorize()` |
+| `auth`                                                    | `Permissions`, per-context `PermissionDeclaration`, composed `AuthorizationPolicy`, `currentPrincipal()`, `authorize()` |
 | `cqrs`                                                    | Mediator, `handle()`, `DomainEventTracker`, `ApplicationTransactionPort`          |
 | `events`                                                  | Subscriptions, in-process event bus, outbox workers, pipeline port                |
 | `events/millstream`                                       | Outbox relay (`MillstreamDomainEventPipeline`)                                    |
@@ -112,6 +112,7 @@ export const todoContext: BoundedContext = {
   registerAdapters(container) {
     container.registerSingleton(TODO_REPO, KyselyTodoRepository);
   },
+  permissions: todoPermissionDeclaration, // domain/todo/permissions.ts
   handlers: TODO_HANDLERS, // app/app.ts
   subscriptions: TODO_SUBSCRIPTIONS, // ports/events.ts
   publicErrors: TODO_PUBLIC_ERRORS, // ports/public-errors.ts
@@ -121,8 +122,8 @@ export const todoContext: BoundedContext = {
 | Member              | Registered by                 | Purpose                                                                  |
 | ------------------- | ----------------------------- | ------------------------------------------------------------------------ |
 | `registerAdapters`  | `registerDI` only             | Implementations of the context's outbound ports. Tests bind fakes instead |
-| `registerServices`  | `registerApplication`         | Services other code needs whatever the adapters (identity: authorization) |
-| `handlers`          | `registerApplication`         | Commands and queries bound to the mediator                               |
+| `permissions`       | `registerApplication`         | This context's resources, actions and role grants, composed into one policy |
+| `handlers`          | `registerApplication`         | Commands and queries bound to the mediator; each declares its own auth    |
 | `subscriptions`     | `registerApplication`         | In-process and outbox event handlers                                     |
 | `publicErrors`      | `registerApplication`         | Public projections of the context's errors                               |
 
@@ -131,9 +132,10 @@ calls [`registerDI({ contexts })`](../packages/common/src/bootstrap/register.ts)
 
 1. `registerInfrastructure()`: Postgres and transactions, outbox, Redis, queue and the outbox relay.
 2. `registerAdapters()` of every context.
-3. `registerApplication(contexts)`: merges the public error catalogs and the event subscriptions (duplicate names
-   fail at startup), registers each context's services, builds the in-process event bus, and binds every handler to
-   the mediator. Handlers are resolved immediately, so a missing dependency fails at startup, not on first use.
+3. `registerApplication(contexts)`: composes every context's permission declarations into one authorization policy,
+   merges the public error catalogs and the event subscriptions (duplicate names fail at startup), builds the
+   in-process event bus, and binds every handler to the mediator with the authorization middleware. Handlers are
+   resolved immediately, so a missing dependency fails at startup, not on first use.
 4. `registerJobs()`: one BullMQ worker per outbox subscription.
 
 Tests that exercise the application layer register fakes for the outbound ports and call `registerApplication()` only
@@ -152,15 +154,17 @@ An authenticated `todo.complete` call:
 | 1    | [request-context.ts](../apps/api/src/middlewares/request-context.ts)                          | Request id, client address, `AsyncLocalStorage` scope                 |
 | 2    | [csrf.ts](../apps/api/src/middlewares/csrf.ts)                                                | Rejects cross-site unsafe requests                                    |
 | 3    | [identity ports/http.ts](../packages/identity/src/ports/http.ts)                              | Session cookie → principal (user id, session id, current role)        |
-| 4    | [common rpc/procedure.ts](../packages/common/src/rpc/procedure.ts)                            | Requires a principal and the procedure's `permissions` meta           |
+| 4    | [common rpc/procedure.ts](../packages/common/src/rpc/procedure.ts)                            | Requires a signed-in caller unless `public: true` (no permission check) |
 | 5    | [todo ports/rpc.ts](../packages/todo/src/ports/rpc.ts)                                        | Dispatches `CompleteTodoCommand` through the mediator                 |
-| 6    | [complete-todo.command.ts](../packages/todo/src/app/command/complete-todo.command.ts)         | Loads the aggregate, applies the transition, persists in a transaction |
-| 7    | [domain-event-tracker.ts](../packages/common/src/cqrs/domain-event-tracker.ts)                | Repository tracks the aggregate; outbox row before commit, broadcast after |
-| 8    | [common rpc/errors.ts](../packages/common/src/rpc/errors.ts)                                  | `reportRpcResult` unwraps the use-case `Result`; the middleware maps `Err` through the public error catalog |
+| 6    | [common cqrs/authorization.ts](../packages/common/src/cqrs/authorization.ts)                  | Reads the definition's declared permissions and enforces them         |
+| 7    | [complete-todo.command.ts](../packages/todo/src/app/command/complete-todo.command.ts)         | Loads the aggregate, applies the transition, persists in a transaction |
+| 8    | [domain-event-tracker.ts](../packages/common/src/cqrs/domain-event-tracker.ts)                | Repository tracks the aggregate; outbox row before commit, broadcast after |
+| 9    | [common rpc/errors.ts](../packages/common/src/rpc/errors.ts)                                  | `reportRpcResult` unwraps the use-case `Result`; the middleware maps `Err` through the public error catalog |
 
-Authorization is checked by the context-independent procedure builder through the
-[`AuthorizationPolicy`](../packages/common/src/auth/authorization.ts) port, which the identity context implements
-with its role table. The todo context names its own permissions (`{ todo: ["complete"] }`) without importing identity.
+Authorization is checked in the application layer by the mediator middleware against the use case's declared
+permissions and the [`AuthorizationPolicy`](../packages/common/src/auth/authorization.ts) composed from every
+context's declaration. The todo context declares its own resource and role grants without importing identity; a use
+case without an auth declaration is denied.
 
 ## Design decisions
 
@@ -170,14 +174,14 @@ with its role table. The todo context names its own permissions (`{ todo: ["comp
 | One `common` package with subpath exports                         | One manifest holds every infrastructure dependency; subpaths keep ports from loading drivers                                            |
 | Mediator and tsyringe DI                                          | Handlers are resolved by token; `app/app.ts` is the explicit use-case list, `service/` the explicit wiring                              |
 | Each context types only its own tables                            | `getExecutor<TodoDatabase>()` cannot query another context's tables; one database and one migration history remain                     |
-| The role table lives in identity, permission checks in common     | Contexts declare required permissions as data; a contract test checks every required permission exists in the identity catalog         |
+| Contexts declare their own permissions, bootstrap composes policy | No context hardcodes another context's resources; a contract test checks every required permission is declared and granted |
 | Public error projections are contributed per context              | Each context's map is exhaustive for its own error union at compile time; the catalog rejects duplicate tags at startup                 |
 | Event subscriptions are contributed per context                   | Moving a handler between in-process and outbox delivery is a one-line change in the context's `ports/events.ts`                         |
-| Repository/specification reads for queries                        | Queries share the command side's vocabulary; there is no separate read model                                                             |
+| Separate read-side readers for queries                            | Query handlers call `TodoReader` / `UserReader`, which select only DTO columns directly; write repositories load and save aggregates      |
 | Repository interface and implementation in one file               | One place to read and change a repository; `app/` imports interfaces and tokens from `adapters/`, so the boundary is kept by convention (handlers inject the interface) rather than by file layout |
 | Pure mapper functions in `app/`                                   | The stored record shape (`TodoRecord`) is visible to the application layer; the SQL row type is checked against it                      |
 | Post-commit in-process events                                     | Best-effort handlers cannot roll back a committed write; required side effects use the outbox                                           |
 
-Limits of the template: CQRS does not mean separate databases, domain events do not mean event sourcing, and
-authorization at the RPC boundary does not protect direct mediator calls from new entry points (workers, CLI
-commands, other transports must establish their own trust).
+Limits of the template: CQRS does not mean separate databases, domain events do not mean event sourcing. Authorization
+is enforced by the application layer, so every entry point (RPC, REST, CLI, jobs) shares the same rule, but a new
+use case must go through the mediator and declare its auth to be callable.

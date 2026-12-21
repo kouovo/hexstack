@@ -1,4 +1,3 @@
-import { authorize } from "@app/common/auth";
 import { MEDIATOR, type Mediator } from "@app/common/cqrs";
 import { container } from "@app/common/di";
 import { projectPublicError } from "@app/common/errors";
@@ -9,11 +8,8 @@ import { ListTodosQuery, listTodosInput } from "../app/query/list-todos.query";
 
 const listTodosParams = listTodosInput.partial().optional();
 
-/** REST example: `GET /todos`. Authorization lives here because Hono routes do not inherit oRPC procedure meta. */
+/** REST example: `GET /todos`; the query declares its own permission and the mediator enforces it. */
 export async function listTodos(c: Context): Promise<Response> {
-  const authorized = authorize({ todo: ["read"] });
-  if (Result.isError(authorized)) return errorResponse(c, authorized.error);
-
   const limit = c.req.query("limit");
   const parsed = listTodosParams.safeParse({
     status: c.req.query("status"),

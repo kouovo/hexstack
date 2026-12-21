@@ -21,14 +21,8 @@ export interface TodoRecord {
   updated_at: Date;
 }
 
-export type FindTodosOptions = {
-  limit: number;
-};
-
 export interface TodoRepository {
   findOne(spec: TodoSpecification): Promise<TodoEntity | undefined>;
-  /** Newest first. */
-  find(spec: TodoSpecification | undefined, options: FindTodosOptions): Promise<TodoEntity[]>;
   insert(todo: TodoEntity): Promise<void>;
   /** Optimistic concurrency: false when another writer changed the status first. */
   updateIfStatus(todo: TodoEntity, expected: TodoStatusValue): Promise<boolean>;
@@ -52,21 +46,11 @@ export class KyselyTodoRepository implements TodoRepository {
       .selectFrom(TODO_TABLE)
       .selectAll()
       .where((eb) => new TodoQueryVisitor(eb).$where(spec))
-      .executeTakeFirst();
-    return row ? toTodoEntity(row) : undefined;
-  }
-
-  async find(spec: TodoSpecification | undefined, { limit }: FindTodosOptions): Promise<TodoEntity[]> {
-    const rows = await this.transactions
-      .getExecutor<TodoDatabase>()
-      .selectFrom(TODO_TABLE)
-      .selectAll()
-      .where((eb) => new TodoQueryVisitor(eb).$where(spec))
       .orderBy("created_at", "desc")
       .orderBy("id", "desc")
-      .limit(limit)
-      .execute();
-    return rows.map(toTodoEntity);
+      .limit(1)
+      .executeTakeFirst();
+    return row ? toTodoEntity(row) : undefined;
   }
 
   async insert(todo: TodoEntity): Promise<void> {

@@ -1,4 +1,5 @@
-import type { Permissions } from "../domain/rbac/permissions";
+import type { Permissions } from "@app/common/auth";
+
 import type { UserDTO } from "./user.dto";
 
 /** Returned by sign-up / sign-in. The transport turns `token` into a cookie and must not echo it in the body. */

@@ -15,10 +15,12 @@ import { UserRole } from "../domain/user/user-role.value-object";
 import { UserEntity } from "../domain/user/user.entity";
 import { SESSION_TABLE, USER_TABLE } from "./identity.database";
 import { KyselySessionRepository } from "./session.repository";
+import { KyselyUserReader } from "./user.reader";
 import { KyselyUserRepository } from "./user.repository";
 
 let db: TestDatabase;
 let users: KyselyUserRepository;
+let userReader: KyselyUserReader;
 let sessionRows: KyselySessionRepository;
 let sessions: SessionService;
 let transaction: ApplicationTransactionAdapter;
@@ -29,8 +31,9 @@ beforeAll(async () => {
   db = await createTestDatabase();
   transaction = new ApplicationTransactionAdapter(db.transactions);
   users = new KyselyUserRepository(db.transactions, new DomainEventTracker(transaction, noEvents, noEvents, new Set()));
+  userReader = new KyselyUserReader(db.transactions);
   sessionRows = new KyselySessionRepository(db.transactions);
-  sessions = new SessionService(sessionRows, users);
+  sessions = new SessionService(sessionRows, userReader);
 }, 30_000);
 beforeEach(async () => {
   await db.pglite.exec(`DELETE FROM ${SESSION_TABLE}; DELETE FROM ${USER_TABLE};`);
@@ -56,7 +59,6 @@ test("users round-trip and are found by id / email specs", async () => {
   expect(await users.insert(user)).toEqual(Result.ok());
   expect((await users.findOne(new UserIdSpecification(user.id)))?.email.value).toBe("ada@example.com");
   expect((await users.findOne(new UserEmailSpecification(ok(UserEmail.create("ADA@example.com")))))?.id.value).toBe(user.id.value);
-  expect(await users.find(undefined, { limit: 10 })).toHaveLength(1);
 });
 
 test("the unique email index turns a racing duplicate into an Err(EmailAlreadyRegisteredError)", async () => {
@@ -102,7 +104,7 @@ test("a racing duplicate inside the sign-up transaction rolls back the account a
   } finally {
     users.findOne = findOne;
   }
-  expect((await users.find(undefined, { limit: 10 })).map((user) => user.id.value)).toEqual([existing.id.value]);
+  expect(await db.queryBuilder.selectFrom(USER_TABLE).select("id").execute()).toEqual([{ id: existing.id.value }]);
   expect(await db.queryBuilder.selectFrom(SESSION_TABLE).selectAll().execute()).toEqual([]);
 });
 
@@ -136,7 +138,7 @@ test("sessions: only the secret hash is stored; validate / refresh / revoke work
   expect(token).not.toContain(row.secret_hash);
   expect(token.split(".")[1]).not.toBe(row.secret_hash);
 
-  expect((await sessions.validate(token))?.user.id.value).toBe(user.id.value);
+  expect((await sessions.validate(token))?.user.id).toBe(user.id.value);
   const later = new Date(Date.now() + 2 * 3600_000);
   expect((await sessions.validate(token, later))?.refreshed).toBe(true);
   expect((await sessionRows.findById(session.id.value))!.refreshedAt).toEqual(later);
@@ -162,7 +164,7 @@ test("sign-up rolls back the account when creating its session fails", async () 
       throw new Error("session insert failed");
     }
   }
-  const failedSessions = new SessionService(new FailingSessionRepository(db.transactions), users);
+  const failedSessions = new SessionService(new FailingSessionRepository(db.transactions), userReader);
   const handler = new SignUpCommandHandler(
     users,
     { hash: async () => PasswordHash.rehydrate("$stub"), verify: async () => false },
@@ -173,7 +175,7 @@ test("sign-up rolls back the account when creating its session fails", async () 
   await expect(
     handler.execute(signUpCommand.parse({ email: "ada@example.com", password: "correct horse", clientKey: "test" })),
   ).rejects.toThrow("session insert failed");
-  expect(await users.find(undefined, { limit: 10 })).toEqual([]);
+  expect(await db.queryBuilder.selectFrom(USER_TABLE).selectAll().execute()).toEqual([]);
   expect(await db.queryBuilder.selectFrom(SESSION_TABLE).selectAll().execute()).toEqual([]);
 });
 

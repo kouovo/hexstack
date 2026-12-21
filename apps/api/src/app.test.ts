@@ -6,15 +6,17 @@ import { DOMAIN_EVENT_OUTBOX } from "@app/common/events";
 import {
   identityContext,
   type SessionRepository,
+  type UserReader,
   type UserRepository,
   PASSWORD_HASHER,
   RATE_LIMITER,
   type RateLimiter,
   SESSION_REPO,
+  USER_READER,
   USER_REPO,
 } from "@app/identity";
 import { type Password, PasswordHash, SessionEntity, type UserEntity, UserRole, RateLimiterUnavailableError } from "@app/identity";
-import { type TodoRepository, TODO_REPO, todoContext } from "@app/todo";
+import { type TodoReader, type TodoRepository, TODO_READER, TODO_REPO, todoContext } from "@app/todo";
 import type { TodoEntity } from "@app/todo";
 import { Result } from "better-result";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -29,9 +31,24 @@ const consume = vi.fn<RateLimiter["consume"]>(async () => Result.ok(true));
 const todoRepo: TodoRepository = {
   insert: async (todo) => void todos.set(todo.id.value, todo),
   findOne: async (spec) => [...todos.values()].find((todo) => spec.isSatisfiedBy(todo)),
-  find: async (spec) => [...todos.values()].filter((todo) => !spec || spec.isSatisfiedBy(todo)),
   updateIfStatus: async () => true,
   markCompletionNotified: async () => true,
+};
+const todoReader: TodoReader = {
+  list: async ({ status, limit }) =>
+    [...todos.values()]
+      .filter((todo) => status === undefined || todo.status.value === status)
+      .slice(-limit)
+      .toReversed()
+      .map((todo) => ({
+        id: todo.id.value,
+        title: todo.title.value,
+        status: todo.status.value,
+        completedAt: todo.completedAt?.toISOString() ?? null,
+        completionNotifiedAt: todo.completionNotifiedAt?.toISOString() ?? null,
+        createdAt: todo.createdAt.toISOString(),
+        updatedAt: todo.updatedAt.toISOString(),
+      })),
 };
 const userRepo: UserRepository = {
   insert: async (user) => {
@@ -40,7 +57,19 @@ const userRepo: UserRepository = {
   },
   update: async (user) => void users.set(user.id.value, user),
   findOne: async (spec) => [...users.values()].find((user) => spec.isSatisfiedBy(user)),
-  find: async (spec) => [...users.values()].filter((user) => !spec || spec.isSatisfiedBy(user)),
+};
+const userReader: UserReader = {
+  list: async ({ email, limit }) =>
+    [...users.values()]
+      .filter((user) => email === undefined || user.email.value === email)
+      .slice(0, limit)
+      .map((user) => ({ id: user.id.value, email: user.email.value, role: user.role.value, createdAt: user.createdAt.toISOString() })),
+  findById: async (id) => {
+    const user = users.get(id);
+    return user
+      ? { id: user.id.value, email: user.email.value, role: user.role.value, createdAt: user.createdAt.toISOString() }
+      : undefined;
+  },
 };
 const sessionRepo: SessionRepository = {
   findById: async (id) => sessions.get(id),
@@ -55,7 +84,9 @@ const sessionRepo: SessionRepository = {
 
 beforeAll(() => {
   container.register(TODO_REPO, { useValue: todoRepo });
+  container.register(TODO_READER, { useValue: todoReader });
   container.register(USER_REPO, { useValue: userRepo });
+  container.register(USER_READER, { useValue: userReader });
   container.register(SESSION_REPO, { useValue: sessionRepo });
   container.register(PASSWORD_HASHER, {
     useValue: {

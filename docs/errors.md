@@ -73,7 +73,7 @@ make a decision; `throw` is reserved for defects, invalid configuration and unkn
 | Transactions                         | `ApplicationTransactionPort.run` takes `() => Promise<Result<T, E>>` and returns the same Result |
 | Repositories                         | Only known recoverable outcomes are `Err` (e.g. `insert` → `Err(EmailAlreadyRegisteredError)`); driver crashes still throw |
 | Rate limiter                         | `Result<boolean, RateLimiterUnavailableError>`; `Ok(false)` means bucket empty                  |
-| Authorization                        | `currentPrincipal()` / `authorize()` return `Result<RequestPrincipal, AuthorizationError>`      |
+| Authorization                        | `currentPrincipal()` / `authorize()` return `Result<RequestPrincipal, AuthorizationError>`; an undeclared requirement is denied |
 | Background jobs                      | `JobHandler` returns `Result<void, DomainError>`                                                |
 
 A transaction rolls back on `Err` (returning the `Err` to the caller) and on a thrown exception (which propagates

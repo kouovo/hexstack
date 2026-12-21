@@ -40,11 +40,6 @@ describe(UserEntity.name, () => {
     expect(JSON.stringify(newUser())).not.toContain("argon2id");
   });
 
-  test("role permissions come from the RBAC policy", () => {
-    expect(ok(UserRole.create("viewer")).can({ todo: ["read"] })).toBe(true);
-    expect(ok(UserRole.create("viewer")).can({ todo: ["create"] })).toBe(false);
-  });
-
   test("invalid input is rejected", () => {
     const invalidEmail = UserEmail.create("not-an-email");
     expect(Result.isError(invalidEmail) && invalidEmail.error).toBeInstanceOf(UserEmailInvalidError);

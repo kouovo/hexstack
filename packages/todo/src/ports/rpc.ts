@@ -10,22 +10,18 @@ import { ListTodosQuery, listTodosInput } from "../app/query/list-todos.query";
 const mediator = () => container.resolve<Mediator>(MEDIATOR);
 
 const create = rpcMutation
-  .meta({ permissions: { todo: ["create"] } })
   .input(createTodoInput)
   .handler(async ({ input }) => reportRpcResult(await mediator().execute(CreateTodoCommand, input)));
 
 const complete = rpcMutation
-  .meta({ permissions: { todo: ["complete"] } })
   .input(completeTodoInput)
   .handler(async ({ input }) => reportRpcResult(await mediator().execute(CompleteTodoCommand, input)));
 
 const archive = rpcMutation
-  .meta({ permissions: { todo: ["archive"] } })
   .input(archiveTodoInput)
   .handler(async ({ input }) => reportRpcResult(await mediator().execute(ArchiveTodoCommand, input)));
 
 const list = rpcQuery
-  .meta({ permissions: { todo: ["read"] } })
   .input(listTodosInput.partial().optional())
   .handler(async ({ input }) => reportRpcResult(await mediator().query(ListTodosQuery, input ?? {})));
 

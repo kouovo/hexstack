@@ -1,3 +1,4 @@
+import { composeAuthorizationPolicy } from "@app/common/auth";
 import { DomainEventTracker } from "@app/common/cqrs";
 import { FakeApplicationTransaction, parsedHandler } from "@app/common/cqrs/testing";
 import { NotFoundError } from "@app/common/errors";
@@ -5,8 +6,10 @@ import { Result } from "better-result";
 import { describe, expect, test, vi } from "vitest";
 
 import type { SessionRepository } from "../adapters/session.repository";
+import type { UserReader } from "../adapters/user.reader";
 import type { UserRepository } from "../adapters/user.repository";
 import { RateLimiterUnavailableError } from "../domain/auth.errors";
+import { identityPermissionDeclaration } from "../domain/rbac/permissions";
 import type { SessionEntity } from "../domain/session/session.entity";
 import { PasswordHash } from "../domain/user/password-hash.value-object";
 import type { Password } from "../domain/user/password.value-object";
@@ -22,6 +25,7 @@ import type { PasswordHasher } from "./password-hasher.port";
 import { GetCurrentUserQueryHandler } from "./query/get-current-user.query";
 import type { RateLimiter } from "./rate-limiter.port";
 import { SessionService } from "./session.service";
+import { toUserDTO } from "./user.mapper";
 
 const ok = <T, E>(result: Result<T, E>): T => {
   if (Result.isError(result)) throw result.error;
@@ -38,9 +42,6 @@ class InMemoryUsers implements UserRepository {
   constructor(private readonly events: DomainEventTracker) {}
   async findOne(spec: UserSpecification) {
     return [...this.rows.values()].find((user) => spec.isSatisfiedBy(user));
-  }
-  async find(spec: UserSpecification | undefined) {
-    return [...this.rows.values()].filter((user) => !spec || spec.isSatisfiedBy(user));
   }
   async insert(user: UserEntity): Promise<Result<void, EmailAlreadyRegisteredError>> {
     this.events.track(user);
@@ -97,8 +98,19 @@ function setup() {
   const eventBus = { publishMany: vi.fn(async () => []) };
   const users = new InMemoryUsers(new DomainEventTracker(transaction, outbox, eventBus, new Set()));
   const sessionRows = new InMemorySessions();
-  const sessions = new SessionService(sessionRows, users);
   const limiter = { consume: vi.fn<RateLimiter["consume"]>(async () => Result.ok(true)) };
+  const userReader: UserReader = {
+    list: async ({ email, limit }) =>
+      [...users.rows.values()]
+        .filter((user) => email === undefined || user.email.value === email)
+        .slice(0, limit)
+        .map(toUserDTO),
+    findById: async (id) => {
+      const user = users.rows.get(id);
+      return user ? toUserDTO(user) : undefined;
+    },
+  };
+  const sessions = new SessionService(sessionRows, userReader);
   const signUpHandler = new SignUpCommandHandler(users, fakeHasher, limiter, sessions, transaction);
   const signInHandler = new SignInCommandHandler(users, fakeHasher, limiter, sessions);
   const assignRoleHandler = new AssignRoleCommandHandler(users, transaction);
@@ -114,7 +126,7 @@ function setup() {
     signOut: new SignOutCommandHandler(sessions),
     signOutAll: new SignOutAllCommandHandler(sessions),
     assignRole: parsedHandler(assignRoleCommand, (input) => assignRoleHandler.execute(input)),
-    me: new GetCurrentUserQueryHandler(users),
+    me: new GetCurrentUserQueryHandler(userReader, composeAuthorizationPolicy([identityPermissionDeclaration])),
   };
 }
 
@@ -127,7 +139,9 @@ describe("sign-up / sign-in", () => {
     expect(result.user).toMatchObject({ email: "ada@example.com", role: "member" });
     expect(result.user).not.toHaveProperty("passwordHash");
     expect([...s.users.rows.values()][0]!.passwordHash.value).toBe("$fake$correct horse");
-    expect((await s.sessions.validate(result.token))?.user.id.value).toBe(result.user.id);
+    const validated = await s.sessions.validate(result.token);
+    expect(validated?.user.id).toBe(result.user.id);
+    expect(validated?.user).not.toHaveProperty("passwordHash");
   });
 
   test("the password policy is enforced at the command boundary before anything is hashed or stored", async () => {
@@ -274,11 +288,9 @@ describe("roles", () => {
   test("assignRole takes effect on the next validation", async () => {
     const s = setup();
     const { token, user } = ok(await s.signUp.execute(ada));
-    expect(ok(await s.me.execute({ userId: UserId.rehydrate(user.id) })).permissions).toEqual({
-      todo: ["create", "read", "complete"],
-    });
+    expect(ok(await s.me.execute({ userId: UserId.rehydrate(user.id) })).permissions).toEqual({});
     ok(await s.assignRole.execute({ userId: user.id, role: "admin" }));
-    expect((await s.sessions.validate(token))?.user.role.value).toBe("admin");
+    expect((await s.sessions.validate(token))?.user.role).toBe("admin");
     expect(ok(await s.me.execute({ userId: UserId.rehydrate(user.id) })).permissions.user).toEqual(["list", "assignRole"]);
   });
   test("unknown user -> Err(NotFoundError)", async () => {

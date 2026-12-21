@@ -1,3 +1,5 @@
+import { AUTHORIZATION_POLICY, composeAuthorizationPolicy } from "../auth";
+import { authorizationMiddleware } from "../cqrs/authorization";
 import { bindHandler, MEDIATOR, Mediator } from "../cqrs/mediator";
 import { registerDatabase } from "../db/register";
 import { container } from "../di";
@@ -39,6 +41,10 @@ export function registerInfrastructure({ enableWorkers = true }: Pick<RegisterDI
  */
 export function registerApplication(contexts: readonly BoundedContext[]): void {
   container.registerInstance(
+    AUTHORIZATION_POLICY,
+    composeAuthorizationPolicy(contexts.flatMap(({ permissions }) => (permissions ? [permissions] : []))),
+  );
+  container.registerInstance(
     PUBLIC_ERROR_CATALOG,
     new PublicErrorCatalog([COMMON_PUBLIC_ERRORS, ...contexts.flatMap(({ publicErrors }) => (publicErrors ? [publicErrors] : []))]),
   );
@@ -47,12 +53,10 @@ export function registerApplication(contexts: readonly BoundedContext[]): void {
   container.registerInstance(EVENT_SUBSCRIPTIONS, subscriptions);
   container.registerInstance(OUTBOX_EVENT_NAMES, outboxEventNames(subscriptions));
 
-  for (const context of contexts) context.registerServices?.(container);
-
   const { bus } = createInProcessEventBus(subscriptions.inProcess, (handler) => container.resolve(handler));
   container.registerInstance(DOMAIN_EVENT_BUS, bus);
 
-  const mediator = new Mediator();
+  const mediator = new Mediator({ middlewares: [authorizationMiddleware] });
   for (const { handlers = [] } of contexts) {
     for (const { definition, handler } of handlers) bindHandler(mediator, container, definition, handler);
   }

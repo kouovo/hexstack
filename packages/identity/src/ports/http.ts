@@ -19,7 +19,7 @@ export const authenticate = () =>
       const result = await container.resolve(SessionService).validate(token);
       const store = requestContextStorage.getStore();
       if (result && store) {
-        store.principal = { userId: result.user.id.value, sessionId: result.session.id.value, role: result.user.role.value };
+        store.principal = { userId: result.user.id, sessionId: result.session.id.value, role: result.user.role };
         // Sliding expiry: the row was extended, so extend the cookie too.
         if (result.refreshed) pendingCookie = serializeSessionCookie(token, result.session.expiresAt);
       } else if (!result) {

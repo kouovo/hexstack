@@ -21,7 +21,9 @@ export const createTodoCommand = createTodoInput.transform((input) => ({
 }));
 
 /** Creates a new open todo. */
-export const CreateTodoCommand = defineCommand("todo.create", createTodoCommand).returns<Result<TodoDTO, never>>();
+export const CreateTodoCommand = defineCommand("todo.create", createTodoCommand, { permissions: { todo: ["create"] } }).returns<
+  Result<TodoDTO, never>
+>();
 export type CreateTodoCommand = RequestPayload<typeof CreateTodoCommand>;
 
 @singleton()

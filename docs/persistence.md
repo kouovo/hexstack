@@ -75,6 +75,10 @@ type parameter is what restricts a context to its tables.
 Shared helpers in [`@app/common/db`](../packages/common/src/db): `QueryVisitor` (specification → SQL),
 `toPersistenceDate` / `fromPersistenceDate`, `toPersistenceJson`.
 
+Read-side adapters (`TodoReader`, `UserReader`) are separate from write repositories: they select only the columns
+their DTOs need, order and filter in SQL, and never hydrate aggregates. Queries do not use repositories or
+specifications.
+
 ## Specifications
 
 Specifications express which entities match, without SQL in the domain. They are evaluated in memory with
@@ -84,7 +88,6 @@ Specifications express which entities match, without SQL in the domain. They are
 ```ts
 const spec = new TodoIdSpecification(id).and(new TodoStatusSpecification(TodoStatus.open()));
 await repo.findOne(spec);
-await repo.find(spec, { limit: 50 });
 ```
 
 | Rule                                                                                                            |

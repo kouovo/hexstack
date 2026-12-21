@@ -7,7 +7,9 @@ import { UserId, userIdSchema } from "../../domain/user/user-id.value-object";
 import { type SessionService, injectSessionService } from "../session.service";
 
 /** Sign out this device: the session row is deleted, not just the cookie. */
-export const SignOutCommand = defineCommand("auth.sign-out", z.object({ sessionId: z.string().min(1) })).returns<Result<void, never>>();
+export const SignOutCommand = defineCommand("auth.sign-out", z.object({ sessionId: z.string().min(1) }), { permissions: {} }).returns<
+  Result<void, never>
+>();
 export type SignOutCommand = RequestPayload<typeof SignOutCommand>;
 
 @singleton()
@@ -25,7 +27,7 @@ const signOutAllCommand = z.object({ userId: userIdSchema }).transform((input) =
 }));
 
 /** Sign out every device, e.g. after a lost laptop. */
-export const SignOutAllCommand = defineCommand("auth.sign-out-all", signOutAllCommand).returns<Result<void, never>>();
+export const SignOutAllCommand = defineCommand("auth.sign-out-all", signOutAllCommand, { permissions: {} }).returns<Result<void, never>>();
 export type SignOutAllCommand = RequestPayload<typeof SignOutAllCommand>;
 
 @singleton()

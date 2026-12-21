@@ -22,7 +22,9 @@ export const completeTodoCommand = completeTodoInput.transform((input) => ({
 }));
 
 /** Marks an open todo completed and records the completion event. */
-export const CompleteTodoCommand = defineCommand("todo.complete", completeTodoCommand).returns<Result<TodoDTO, ChangeTodoStatusError>>();
+export const CompleteTodoCommand = defineCommand("todo.complete", completeTodoCommand, { permissions: { todo: ["complete"] } }).returns<
+  Result<TodoDTO, ChangeTodoStatusError>
+>();
 export type CompleteTodoCommand = RequestPayload<typeof CompleteTodoCommand>;
 
 @singleton()
