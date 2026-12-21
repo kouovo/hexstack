@@ -1,9 +1,9 @@
 # hexstack
 
 A TypeScript modular monolith template for applications with real business rules: Domain-Driven Design,
-hexagonal architecture (ports and adapters), CQRS, a transactional outbox, cookie sessions with RBAC, Redis caching,
-and local or S3-compatible object storage.
+hexagonal architecture (ports and adapters), CQRS, a transactional outbox, and cookie sessions with RBAC.
 
+Postgres holds application data and the outbox; Redis carries BullMQ jobs and login/sign-up rate limiting.
 The repository is organized as one package per bounded context, each split into `domain`, `app`, `adapters`, `ports` and `service`, plus a `common`
 package for shared infrastructure. It ships two contexts: **todo**, a small worked example, and **identity**
 (accounts, sessions, roles), which most applications reuse as is.
@@ -15,6 +15,7 @@ package for shared infrastructure. It ships two contexts: **todo**, a small work
 - [Commands](#commands)
 - [Repository layout](#repository-layout)
 - [Architecture at a glance](#architecture-at-a-glance)
+- [Scope](#scope)
 - [Documentation](#documentation)
 
 ## Requirements
@@ -23,7 +24,7 @@ package for shared infrastructure. It ships two contexts: **todo**, a small work
 | ------ | ----------------------------------------------------- |
 | Node   | ≥ 24.7 (`node:crypto.argon2`)                         |
 | pnpm   | 12 (pinned in [mise.toml](mise.toml))                 |
-| Docker | Any recent version, for local Postgres, Redis, MinIO |
+| Docker | Any recent version, for local Postgres and Redis |
 
 ## Quick start
 
@@ -63,10 +64,8 @@ There are no seed accounts, first-user promotion or public admin bootstrap endpo
 | `pnpm db:generate --name <change>`            | Generate a migration from the Drizzle schemas of all contexts                     |
 | `pnpm db:migrate`                             | Apply pending migrations under a Postgres advisory lock                           |
 | `pnpm db:studio`                              | Open Drizzle Studio against the configured database                               |
-| `pnpm cli <command>`                          | Operator CLI: `db migrate`, `user role`, `storage put/get/head/delete/sign`       |
+| `pnpm cli <command>`                          | Operator CLI: `db migrate`, `user role`                                           |
 | `pnpm infra:up` / `pnpm infra:down`           | Start (and wait for) / stop local Postgres and Redis                              |
-| `pnpm infra:storage`                          | Start MinIO and create a private bucket (API :9000, console :9001)                |
-| `pnpm infra:otel`                             | Start a local OpenTelemetry backend (Grafana :3300, OTLP :4317/:4318)             |
 
 ## Repository layout
 
@@ -120,6 +119,17 @@ flowchart TD
 
 See [docs/architecture.md](docs/architecture.md) for the full description.
 
+## Scope
+
+The template keeps one default path so a new project starts with a small surface:
+
+- Postgres stores application data, migrations and the outbox; Redis carries BullMQ jobs and login/sign-up rate-limit buckets.
+- Contexts ship with DDD layering, CQRS use cases, a transactional outbox, cookie sessions, RBAC and public error projections.
+- The web client uses the typed RPC client; the CLI covers migrations and role assignment.
+
+Deliberately not included: cache, distributed locks, object storage (local or MinIO), and OpenTelemetry export. Add them
+as separate adapters or examples when a project needs them.
+
 ## Documentation
 
 | Document                                             | Contents                                                                          |
@@ -131,7 +141,7 @@ See [docs/architecture.md](docs/architecture.md) for the full description.
 | [Persistence](docs/persistence.md)                   | Drizzle schemas, Kysely repositories, specifications, migrations, poolers         |
 | [API](docs/api.md)                                   | RPC and REST surface, authentication of requests, web client                      |
 | [Authentication and authorization](docs/auth.md)     | Passwords, sessions, RBAC, rate limiting, deployment rules                        |
-| [Infrastructure](docs/infrastructure.md)             | Cache, locks, object storage, queues and scheduling, observability                |
+| [Infrastructure](docs/infrastructure.md)             | Queues and scheduling, logging                                                    |
 | [Configuration](docs/configuration.md)               | Environment variables; renaming the template for a new project                    |
 | [Testing](docs/testing.md)                           | Test layers, test database, CI                                                    |
 | [Deployment](deployment/README.md)                   | Container images, releases, runtime configuration                                 |

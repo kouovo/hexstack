@@ -26,7 +26,6 @@ Middleware, in order:
 
 | Middleware                                                                    | Behavior                                                                                            |
 | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `@hono/otel`                                                                  | Server span and request duration metric; `url.full` without the query string                       |
 | CORS                                                                          | Exact origins from `CORS_ORIGINS`, credentials allowed                                              |
 | [request-context](../apps/api/src/middlewares/request-context.ts)              | `x-request-id` (generated if absent), socket client address, `AsyncLocalStorage` scope              |
 | [csrf](../apps/api/src/middlewares/csrf.ts)                                    | Unsafe methods: `Sec-Fetch-Site` / `Origin` must be same-origin or a trusted origin                 |
@@ -135,11 +134,6 @@ rm /tmp/app-cookies
 | ------------------------------------------------------------ | ------------------------------------------------------------------- |
 | `db migrate`                                                 | Apply pending migrations                                            |
 | `user role <email> <admin\|member\|viewer>`                  | Assign a role through `AssignRoleCommand`; never creates an account |
-| `storage put <file> <key> [--content-type]`                  | Upload a file                                                       |
-| `storage get <key> <file>`                                   | Download to a new file (never overwrites)                           |
-| `storage head <key>` / `storage delete <key>`                | Inspect / delete (idempotent)                                       |
-| `storage sign <key> --method GET\|PUT --expires-in <s>`      | Signed URL (minio driver only)                                      |
 
-Every command accepts `--json`. The CLI registers DI on first use only: `db migrate` and `storage` commands do not
-connect to Redis, and storage commands do not connect to Postgres. Running the CLI implies operator trust; it does
-not pass through RPC authorization.
+Every command accepts `--json`. The CLI registers DI on first use only: `db migrate` does not connect to Redis.
+Running the CLI implies operator trust; it does not pass through RPC authorization.

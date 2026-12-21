@@ -20,7 +20,7 @@ Postgres database and a Redis instance but not code. Packages are cut by bounded
 | [`@app/todo`](../packages/todo)                 | Bounded context: todos (the worked example)                                            |
 | [`@app/api-contract`](../packages/api-contract) | The RPC router composed from every context's RPC port, its type, and the typed client  |
 | [`apps/api`](../apps/api)                      | HTTP server process: middleware, process composition, scheduled maintenance            |
-| [`apps/cli`](../apps/cli)                      | Operator process: migrations, role assignment, object storage commands                 |
+| [`apps/cli`](../apps/cli)                      | Operator process: migrations and role assignment                                       |
 | [`apps/web`](../apps/web)                      | Next.js client; imports router **types** from `@app/api-contract` only                |
 
 Workspace packages export TypeScript source; there is no package build step. tsup bundles the API and the CLI,
@@ -69,8 +69,8 @@ Arrows are imports, not call order.
    `BoundedContext` interface and DI tokens.
 3. **`domain` imports only `@app/common/ddd`, `@app/common/zod`, millstream event definitions, and types from
    `@app/common/auth`.**
-4. **`app` imports its own `domain`, common ports** (`@app/common/cqrs`, `events`, `cache`, `lock`, `queue`,
-   `storage`, …) **and `di`/`logger`/`zod`**, never common adapters (`@app/common/db`, `cache/redis`, `queue/bullmq`, …).
+4. **`app` imports its own `domain`, common ports** (`@app/common/cqrs`, `events`, `queue`, …) **and
+   `di`/`logger`/`zod`**, never common adapters (`@app/common/db`, `queue/bullmq`, …).
    From its own `adapters/`, `app` imports only repository interfaces, record types and tokens; handlers depend on
    `TodoRepository`, never on `KyselyTodoRepository`.
 5. **Apps import contexts through their package root** (`@app/todo`, `@app/identity`); a context's `index.ts` is its
@@ -93,10 +93,7 @@ live in separate subpaths, so importing a port never loads its driver.
 | `cqrs`                                                    | Mediator, `handle()`, `DomainEventTracker`, `ApplicationTransactionPort`          |
 | `events`                                                  | Subscriptions, in-process event bus, outbox workers, pipeline port                |
 | `events/millstream`                                       | Outbox relay (`MillstreamDomainEventPipeline`)                                    |
-| `cache`, `cache/redis`, `cache/testing`                   | `CachePort`; Keyv/Redis adapter; in-memory test helper                            |
-| `lock`, `lock/redis`                                      | `LockPort`; Redis (SET NX + Lua) adapter                                          |
 | `queue`, `queue/bullmq`                                   | `JobDispatcher`; BullMQ adapter                                                   |
-| `storage`, `storage/adapters`                             | `ObjectStoragePort` and storage errors; local and MinIO adapters                  |
 | `redis`                                                   | Shared ioredis client                                                             |
 | `db`, `db/schema`, `db/testing`                           | Kysely, transactions, outbox, migrator; table helpers for schemas; PGlite test DB |
 | `rpc`                                                     | `rpcQuery` / `rpcMutation` procedure builders, RPC error mapping, `RpcServer`     |
@@ -132,8 +129,7 @@ export const todoContext: BoundedContext = {
 Each app lists the contexts it serves ([api](../apps/api/src/contexts.ts), [cli](../apps/cli/src/contexts.ts)) and
 calls [`registerDI({ contexts })`](../packages/common/src/bootstrap/register.ts), which runs, in order:
 
-1. `registerInfrastructure()`: request context, Postgres and transactions, outbox, Redis, cache and lock, object
-   storage, outbox relay, BullMQ.
+1. `registerInfrastructure()`: Postgres and transactions, outbox, Redis, queue and the outbox relay.
 2. `registerAdapters()` of every context.
 3. `registerApplication(contexts)`: merges the public error catalogs and the event subscriptions (duplicate names
    fail at startup), registers each context's services, builds the in-process event bus, and binds every handler to

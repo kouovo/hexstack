@@ -51,8 +51,8 @@ docker run --rm -p 127.0.0.1:3000:3000 \
 
 Use the browser-facing HTTP(S) API `/rpc` URL, **not** a Docker service name or credentialed URL. It defaults to
 `http://localhost:3001/rpc` for local development. Public config is cached for the server process/browser document;
-restart containers and reload the page after changing it. Only `NEXT_PUBLIC_RPC_URL` is exposed, never database,
-Redis, or storage secrets. The release build uses `.env.example` placeholders, not deployment secrets.
+restart containers and reload the page after changing it. Only `NEXT_PUBLIC_RPC_URL` is exposed, never database or
+Redis secrets. The release build uses `.env.example` placeholders, not deployment secrets.
 
 Both Dockerfiles package **prebuilt** artifacts; they do not build TypeScript or Next inside Docker. The web output
 contains native dependencies from the build host, which is why the workflow only publishes `linux/amd64` from Linux runners.
@@ -115,8 +115,6 @@ For a deployment, prefer a private Docker network and service DNS names over hos
   automatically, wait for dependencies, or provision TLS/proxies. Review the outbox migration's stop-old-process warning.
 - If you use a transaction-mode pooler, point `POSTGRES_URL` at it (PgBouncer ≥1.21 with `max_prepared_statements`, or set
   `POSTGRES_PREPARE=false`) and `POSTGRES_DIRECT_URL` at Postgres itself for migrations.
-- Redis is not disposable cache when it carries BullMQ work: configure persistence, capacity, and `noeviction`.
-- Prefer MinIO/S3-compatible storage for multiple replicas. The API's local driver defaults to `/app/storage`;
-  without a persistent mount it is ephemeral. A bind mount must be writable by the container's node user (uid 1000).
+- Redis is not disposable for BullMQ work: configure persistence, capacity, and `noeviction`.
 - Add monitoring, restart/readiness policies, backups, graceful draining, and a rollout/rollback process for your platform.
   A container image is not a complete production deployment platform.

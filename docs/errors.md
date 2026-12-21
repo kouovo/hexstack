@@ -72,10 +72,7 @@ make a decision; `throw` is reserved for defects, invalid configuration and unkn
 | Commands and queries                 | `Result<DTO, ErrorUnion>`; definitions declare the full type with `.returns<Result<…>>()`       |
 | Transactions                         | `ApplicationTransactionPort.run` takes `() => Promise<Result<T, E>>` and returns the same Result |
 | Repositories                         | Only known recoverable outcomes are `Err` (e.g. `insert` → `Err(EmailAlreadyRegisteredError)`); driver crashes still throw |
-| Storage port                         | `Result<ResultType, ObjectStorageError>` for input validation, not-found, not-implemented and provider failures |
 | Rate limiter                         | `Result<boolean, RateLimiterUnavailableError>`; `Ok(false)` means bucket empty                  |
-| Cache loaders                        | `getOrSet*` takes `() => Promise<Result<T, E>>` and returns `Result<T, E or NotFoundError>`     |
-| Lock `using`                         | Callback returns `Result<T, E>`; contention returns `Err(LockContentionError)`                  |
 | Authorization                        | `currentPrincipal()` / `authorize()` return `Result<RequestPrincipal, AuthorizationError>`      |
 | Background jobs                      | `JobHandler` returns `Result<void, DomainError>`                                                |
 
@@ -87,8 +84,8 @@ Unexpected exceptions thrown inside `better-result` callbacks (transforms, gener
 with the original value as `cause`. `Panic` is a defect, not an expected failure; it is logged and reported as 500 at
 the process boundary.
 
-Startup/configuration faults (for example invalid storage options or missing credentials) are thrown while wiring
-adapters, and low-level safety guards such as `assertLockHeld` throw when their invariant no longer holds: they have no
+Startup/configuration faults (for example invalid configuration or missing credentials) are thrown while wiring
+adapters, and low-level invariant guards throw when their invariant no longer holds: they have no
 caller that could recover, and stay internal. A corrupted persisted row found while rehydrating an entity is treated as
 a defect (`Result.unwrap()` → `Panic`).
 
@@ -96,15 +93,13 @@ a defect (`Result.unwrap()` → `Panic`).
 
 | Errors                                                         | File                                                                                               |
 | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Common (`UnauthorizedError`, `ForbiddenError`, `NotFoundError`, `LockContentionError`, …) | [common/errors/common.errors.ts](../packages/common/src/errors/common.errors.ts) |
-| Object storage input errors                                    | [common/storage/storage.errors.ts](../packages/common/src/storage/storage.errors.ts)                 |
-| Storage configuration faults (internal, never public)          | [common/storage/adapters/storage-configuration.errors.ts](../packages/common/src/storage/adapters/storage-configuration.errors.ts) |
+| Common (`UnauthorizedError`, `ForbiddenError`, `NotFoundError`, `ResourceBusyError`, …) | [common/errors/common.errors.ts](../packages/common/src/errors/common.errors.ts) |
 | Todo                                                           | [todo/domain/todo/todo.errors.ts](../packages/todo/src/domain/todo/todo.errors.ts)                   |
 | Users                                                          | [identity/domain/user/user.errors.ts](../packages/identity/src/domain/user/user.errors.ts)           |
 | Sign-in / sign-up / sessions                                   | [identity/domain/auth.errors.ts](../packages/identity/src/domain/auth.errors.ts)                     |
 
-Each file exports a union of its public errors (`TodoError`, `UserError`, `AuthError`, `CommonError`,
-`StorageError`). Adapters translate only the failures they recognize (a unique-index violation on `app_user.email`
+Each file exports a union of its public errors (`TodoError`, `UserError`, `AuthError`, `CommonError`).
+Adapters translate only the failures they recognize (a unique-index violation on `app_user.email`
 becomes `EmailAlreadyRegisteredError`) and keep the original as `cause`; anything else is rethrown unchanged.
 
 ## Public projection
@@ -131,8 +126,7 @@ export const TODO_PUBLIC_ERRORS = {
 - An error without a projection, a `DomainError` of an internal kind included, is treated as unknown.
 
 Projection maps: [common](../packages/common/src/errors/common.public-errors.ts),
-[storage](../packages/common/src/storage/storage.public-errors.ts), [todo](../packages/todo/src/ports/public-errors.ts),
-[identity](../packages/identity/src/ports/public-errors.ts).
+[todo](../packages/todo/src/ports/public-errors.ts), [identity](../packages/identity/src/ports/public-errors.ts).
 
 ## HTTP and RPC
 
@@ -167,7 +161,7 @@ goes to stderr and the command exits non-zero. Unexpected exceptions still surfa
 
 - One `TaggedError` class per business failure. Return it as `Result.err`; do not throw domain errors from the domain
   or application layer.
-- Domain validation failures are `validation` (422); malformed storage input is `invalid-input` (400).
+- Domain validation failures are `validation` (422); malformed request input is `invalid-input` (400).
 - Configuration faults and broken invariants are `internal` and have no projection.
 - Recover from a specific error only where recovery is part of the behavior (for example, treating "already done" as
   success in an idempotent handler). Branch on `_tag`, class or `match`, never on message text.
