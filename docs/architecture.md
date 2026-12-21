@@ -37,10 +37,9 @@ and Next.js transpiles `@app/common` and `@app/api-contract` for the web app.
 | `adapters/` | Kysely and in-memory store/reader factories, Drizzle schema, Argon2 hasher                                 | Business rules                                       |
 | `ports/`    | Inbound adapter factories: oRPC routers, Hono handlers/middlewares, event subscriptions, scheduled jobs, public error maps | Business rules, SQL                                  |
 
-The naming follows Wild Workouts: **ports** are the ways into a context (what calls it), **adapters** are the ways
-out (what it calls). All outbound port interfaces (`TodoStore`, `TodoReader`, `UserStore`, `UserReader`, `SessionStore`,
-`PasswordHasher`) live in `app/ports.ts`; their concrete and in-memory factory implementations live in
-`adapters/`.
+**ports** are the ways into a context (what calls it), **adapters** are the ways out (what it calls). All outbound
+port interfaces (`TodoStore`, `TodoReader`, `UserStore`, `UserReader`, `SessionStore`, `PasswordHasher`) live in
+`app/ports.ts`; their concrete and in-memory factory implementations live in `adapters/`.
 
 Each context exports a `create<Context>App(deps)` factory ([todo](../packages/todo/src/app/create-todo-app.ts),
 [identity](../packages/identity/src/app/create-identity-app.ts)) that composes every use case with `createCommand` /
