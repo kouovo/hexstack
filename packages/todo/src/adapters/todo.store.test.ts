@@ -34,7 +34,7 @@ beforeAll(async () => {
   testDb = await createTestDatabase();
 }, 30_000);
 beforeEach(async () => {
-  await testDb.pglite.exec(`DELETE FROM ${TODO_TABLE}; DELETE FROM ${OUTBOX_TABLE};`);
+  await testDb.exec(`DELETE FROM ${TODO_TABLE}; DELETE FROM ${OUTBOX_TABLE};`);
 });
 afterAll(async () => {
   await testDb?.close();
@@ -43,7 +43,7 @@ afterAll(async () => {
 type PendingEntry = { id: string; eventName: string; event: Record<string, unknown> };
 
 async function pending(): Promise<PendingEntry[]> {
-  const { rows } = await testDb.pglite.query<{ event_id: string; event_name: string; payload: Record<string, unknown> }>(
+  const { rows } = await testDb.query<{ event_id: string; event_name: string; payload: Record<string, unknown> }>(
     `SELECT event_id, event_name, payload FROM ${OUTBOX_TABLE} ORDER BY id`,
   );
   return rows.map((row) => ({

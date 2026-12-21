@@ -1,10 +1,9 @@
 import { Redis, type RedisOptions } from "ioredis";
 
 import { createLogger } from "../logger";
-import { getRedisUrl } from "./options";
 
-export function createRedisClient(options?: RedisOptions): Redis {
-  const client = options ? new Redis(options) : new Redis(getRedisUrl());
+export function createRedisClient(options: RedisOptions | string): Redis {
+  const client = typeof options === "string" ? new Redis(options) : new Redis(options);
   return wire(client);
 }
 

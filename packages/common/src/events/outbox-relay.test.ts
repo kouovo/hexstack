@@ -21,14 +21,14 @@ beforeAll(async () => {
   testDb = await createTestDatabase();
 }, 30_000);
 beforeEach(async () => {
-  await testDb.pglite.exec(`DELETE FROM ${OUTBOX_TABLE}`);
+  await testDb.exec(`DELETE FROM ${OUTBOX_TABLE}`);
 });
 afterAll(async () => {
   await testDb?.close();
 });
 
 const outboxRowCount = async () =>
-  Number((await testDb.pglite.query<{ count: string }>(`SELECT count(*) AS count FROM ${OUTBOX_TABLE}`)).rows[0]?.count ?? 0);
+  Number((await testDb.query<{ count: string }>(`SELECT count(*) AS count FROM ${OUTBOX_TABLE}`)).rows[0]?.count ?? 0);
 
 describe("planOutboxBatch (pure)", () => {
   test("maps known rows to deterministic jobs and defers unknown events without throwing", () => {

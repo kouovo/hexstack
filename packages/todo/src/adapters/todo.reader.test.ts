@@ -13,7 +13,7 @@ beforeAll(async () => {
   reader = createKyselyTodoReader(testDb.db);
 }, 30_000);
 beforeEach(async () => {
-  await testDb.pglite.exec(`DELETE FROM ${TODO_TABLE};`);
+  await testDb.exec(`DELETE FROM ${TODO_TABLE};`);
 });
 afterAll(async () => {
   await testDb?.close();

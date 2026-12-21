@@ -5,8 +5,11 @@
 
 ## Environment variables
 
-Server variables are validated at startup by [env/schema.ts](../packages/common/src/env/schema.ts). Local values are
-in [.env.example](../.env.example); the apps load `.env` from the repository root.
+Server variables are parsed once at process entry (`apps/api/src/index.ts`, `apps/cli/src/index.ts`) by
+[parseAppConfig](../packages/common/src/env/config.ts) using [env/schema.ts](../packages/common/src/env/schema.ts)
+into grouped readonly slices (`http`, `auth`, `db`, `redis`, `outbox`) and passed explicitly to each factory. Inner
+packages never read `process.env`. Local values are in [.env.example](../.env.example); the apps load `.env` from the
+repository root.
 
 ### Server
 
@@ -26,6 +29,8 @@ in [.env.example](../.env.example); the apps load `.env` from the repository roo
 | `OUTBOX_POLL_INTERVAL_MS`       | `1000`         | Relay poll interval when the outbox is empty                                                |
 | `DOMAIN_EVENT_JOB_ATTEMPTS`     | `10`           | Attempts per outbox job                                                                     |
 | `DOMAIN_EVENT_JOB_BACKOFF_MS`   | `1000`         | Base of the exponential backoff between attempts                                            |
+| `OUTBOX_BACKLOG_WARN_COUNT`     | `1000`         | Warn in maintenance logs when pending `outbox_events` rows reach this count                 |
+| `OUTBOX_BACKLOG_WARN_AGE_SECONDS` | `300`        | Warn in maintenance logs when the oldest unrelayed outbox row exceeds this age (seconds)    |
 | `APP_MIGRATIONS_DIR`            | —              | CLI only: directory containing `postgres/`                                                  |
 
 ### Web
@@ -47,7 +52,7 @@ rm -rf apps/api/drizzle/postgres
 pnpm db:generate --name init
 ```
 
-The hand-written outbox DDL in `0003_millstream_outbox.sql` must be carried over into the new history. For an existing
+The hand-written outbox DDL in `0004_outbox_events.sql` must be carried over into the new history. For an existing
 database write a forward migration; never delete applied migrations.
 
 ### Package scope

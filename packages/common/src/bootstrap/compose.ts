@@ -1,11 +1,12 @@
 import { PostgresJSDialect } from "kysely-postgres-js";
 
 import { composeAuthorizationPolicy, type AuthorizationPolicy, type PermissionDeclaration } from "../auth";
-import { createKyselyQueryBuilder, createPostgresClient, type SqlQueryBuilder } from "../db";
+import { createKyselyQueryBuilder, createPostgresClient, resolvePostgresUrl, type SqlQueryBuilder } from "../db";
+import type { DatabaseConfig, RedisConfig } from "../env";
 import { COMMON_PUBLIC_ERRORS, createPublicErrorCatalog, type PublicErrorCatalog, type PublicErrorMap } from "../errors";
 import { createBullMQJobDispatcher } from "../queue/bullmq";
 import type { JobDispatcher } from "../queue/queue.port";
-import { createRedisClient, getRedisOptions, type Redis } from "../redis";
+import { createRedisClient, parseRedisUrl, resolveRedisUrl, type Redis } from "../redis";
 
 export type SharedPolicies = {
   readonly authPolicy: AuthorizationPolicy;
@@ -24,8 +25,8 @@ export function createSharedPolicies(input: {
 }
 
 export type InfrastructureOptions = {
-  readonly databaseUrl?: string;
-  readonly prepare?: boolean;
+  readonly db: Pick<DatabaseConfig, "url" | "prepare">;
+  readonly redis: Pick<RedisConfig, "url">;
   /** Start BullMQ workers in this process. The CLI turns them off. */
   readonly enableWorkers?: boolean;
 };
@@ -38,11 +39,12 @@ export interface Infrastructure {
 }
 
 /** Explicit shared infrastructure resources with deterministic teardown via `close()`. */
-export function createInfrastructure({ databaseUrl, prepare, enableWorkers = true }: InfrastructureOptions = {}): Infrastructure {
-  const sql = createPostgresClient(databaseUrl, { prepare });
+export function createInfrastructure({ db: dbConfig, redis: redisConfig, enableWorkers = true }: InfrastructureOptions): Infrastructure {
+  const sql = createPostgresClient(resolvePostgresUrl(dbConfig), { prepare: dbConfig.prepare });
   const db = createKyselyQueryBuilder(new PostgresJSDialect({ postgres: sql }));
-  const redis = createRedisClient();
-  const queue = createBullMQJobDispatcher(getRedisOptions(), { workersEnabled: enableWorkers });
+  const redisOptions = parseRedisUrl(resolveRedisUrl(redisConfig));
+  const redis = createRedisClient(redisOptions);
+  const queue = createBullMQJobDispatcher(redisOptions, { workersEnabled: enableWorkers });
 
   return {
     db,

@@ -11,18 +11,19 @@ const TABLE = "db_tx_test";
 
 beforeAll(async () => {
   testDb = await createTestDatabase();
-  await testDb.pglite.exec(`CREATE TABLE ${TABLE} (id TEXT PRIMARY KEY)`);
+  await testDb.exec(`CREATE TABLE ${TABLE} (id TEXT PRIMARY KEY)`);
 }, 30_000);
 beforeEach(async () => {
-  await testDb.pglite.exec(`DELETE FROM ${TABLE}`);
+  await testDb.exec(`DELETE FROM ${TABLE}`);
 });
 afterAll(async () => {
   await testDb?.close();
 });
 
-const rows = async () => (await testDb.pglite.query<{ id: string }>(`SELECT id FROM ${TABLE} ORDER BY id`)).rows.map(({ id }) => id);
+const rows = async () => (await testDb.query<{ id: string }>(`SELECT id FROM ${TABLE} ORDER BY id`)).rows.map(({ id }) => id);
 
-test("commits writes on Ok and rolls back on Err or throw", async () => {
+test("uses the expected database backend and commits writes on Ok, rolls back on Err or throw", async () => {
+  expect(testDb.backend).toBe(process.env.TEST_POSTGRES_URL ? "postgres" : "pglite");
   const ok = await testDb.runDbTx(async (tx) => {
     await sql`INSERT INTO ${sql.table(TABLE)} (id) VALUES (${"committed"})`.execute(unwrapKyselyTx(tx));
     return Result.ok("done");

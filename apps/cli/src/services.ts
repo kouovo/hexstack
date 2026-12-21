@@ -1,3 +1,4 @@
+import type { AppConfig } from "@app/common/env";
 import type { IdentityApp } from "@app/identity";
 
 import type { CliServices } from "./context";
@@ -7,8 +8,8 @@ type LoadedRuntime = {
   close(): Promise<void>;
 };
 
-/** Lazy composition root for the CLI: wires only what CLI commands need, with no workers or todo adapters. */
-export function createCliServices(): CliServices {
+/** Lazy composition root for the CLI: wires only what CLI commands need, receiving parsed config slices. */
+export function createCliServices(config: AppConfig): CliServices {
   let runtime: Promise<LoadedRuntime> | undefined;
 
   const load = (): Promise<LoadedRuntime> => {
@@ -21,7 +22,11 @@ export function createCliServices(): CliServices {
           import("@app/identity"),
         ]);
 
-      const infra = createInfrastructure({ enableWorkers: false });
+      const infra = createInfrastructure({
+        db: config.db,
+        redis: config.redis,
+        enableWorkers: false,
+      });
       const { authPolicy } = createSharedPolicies({
         permissions: [identityPkg.identityPermissionDeclaration],
         publicErrors: [identityPkg.IDENTITY_PUBLIC_ERRORS],

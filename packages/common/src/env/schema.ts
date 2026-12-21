@@ -33,11 +33,15 @@ export const serverEnvSchema = {
   DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().nonnegative().default(0),
   /** Postgres statement_timeout for heavy operations. 0 = disabled. */
   DB_HEAVY_STATEMENT_TIMEOUT_MS: z.coerce.number().int().nonnegative().default(120_000),
-  /** How often (ms) the relay polls the millstream outbox when it is empty. */
+  /** How often (ms) the relay polls outbox_events when it is empty. */
   OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(1_000),
   /** BullMQ execution policy (attempts, exponential backoff) for each job the relay enqueues. */
   DOMAIN_EVENT_JOB_ATTEMPTS: z.coerce.number().int().positive().default(10),
   DOMAIN_EVENT_JOB_BACKOFF_MS: z.coerce.number().int().positive().default(1_000),
+  /** Warn in maintenance logs when outbox_events pending rows reach this count. */
+  OUTBOX_BACKLOG_WARN_COUNT: z.coerce.number().int().positive().default(1_000),
+  /** Warn in maintenance logs when the oldest unrelayed outbox row exceeds this age in seconds. */
+  OUTBOX_BACKLOG_WARN_AGE_SECONDS: z.coerce.number().int().positive().default(300),
 };
 
 export const clientEnvSchema = {

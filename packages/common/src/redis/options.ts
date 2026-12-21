@@ -1,19 +1,12 @@
 import type { RedisOptions } from "ioredis";
 
-import { env } from "../env";
+import type { RedisConfig } from "../env";
 
-/** Read lazily: importing this package must not fail just because REDIS_URL is unset (tests, type-only users). */
-export function getRedisUrl(): string {
-  const url = env.REDIS_URL;
-  if (!url) {
+export function resolveRedisUrl(config: Pick<RedisConfig, "url">): string {
+  if (!config.url) {
     throw new Error("REDIS_URL is not set. It is required for the BullMQ queue, the outbox relay schedule and rate limiting.");
   }
-  return url;
-}
-
-/** Parses REDIS_URL into ioredis options; the URL path is the database index (default 0). */
-export function getRedisOptions(): RedisOptions {
-  return parseRedisUrl(getRedisUrl());
+  return config.url;
 }
 
 /**

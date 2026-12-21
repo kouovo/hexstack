@@ -1,5 +1,4 @@
 import type { SqlQueryBuilder } from "../db/kysely";
-import { env } from "../env";
 import { createLogger } from "../logger";
 import type { JobDispatcher } from "../queue/queue.port";
 import { groupIntegrationQueuesByEvent, planOutboxBatch } from "./outbox-plan";
@@ -7,7 +6,10 @@ import { claimOutboxBatch, deleteOutboxRows, outboxDbOf } from "./outbox-store";
 import type { IntegrationEventSubscription } from "./subscription";
 
 const DEFAULT_BATCH_SIZE = 50;
+const DEFAULT_POLL_INTERVAL_MS = 1_000;
 const DEFAULT_ERROR_BACKOFF_MS = 1_000;
+const DEFAULT_JOB_ATTEMPTS = 10;
+const DEFAULT_JOB_BACKOFF_MS = 1_000;
 
 export type OutboxRelayConfig = {
   readonly pollIntervalMs?: number;
@@ -62,12 +64,12 @@ export function createOutboxRelay(options: OutboxRelayOptions): OutboxRelay {
   const logger = createLogger("outbox-relay");
   const db = outboxDbOf(options.db);
   const queuesByEvent = groupIntegrationQueuesByEvent(options.subscriptions);
-  const pollIntervalMs = options.pollIntervalMs ?? env.OUTBOX_POLL_INTERVAL_MS;
+  const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const batchSize = Math.max(1, options.batchSize ?? DEFAULT_BATCH_SIZE);
   const errorBackoffMs = options.errorBackoffMs ?? DEFAULT_ERROR_BACKOFF_MS;
   const retryPolicy = {
-    attempts: options.jobAttempts ?? env.DOMAIN_EVENT_JOB_ATTEMPTS,
-    backoffDelayMs: options.jobBackoffMs ?? env.DOMAIN_EVENT_JOB_BACKOFF_MS,
+    attempts: options.jobAttempts ?? DEFAULT_JOB_ATTEMPTS,
+    backoffDelayMs: options.jobBackoffMs ?? DEFAULT_JOB_BACKOFF_MS,
   };
 
   let controller: AbortController | undefined;

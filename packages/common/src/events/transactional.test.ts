@@ -18,18 +18,18 @@ const TABLE = "tx_events_test";
 
 beforeAll(async () => {
   testDb = await createTestDatabase();
-  await testDb.pglite.exec(`CREATE TABLE ${TABLE} (id TEXT PRIMARY KEY)`);
+  await testDb.exec(`CREATE TABLE ${TABLE} (id TEXT PRIMARY KEY)`);
 }, 30_000);
 beforeEach(async () => {
-  await testDb.pglite.exec(`DELETE FROM ${TABLE}; DELETE FROM ${OUTBOX_TABLE}`);
+  await testDb.exec(`DELETE FROM ${TABLE}; DELETE FROM ${OUTBOX_TABLE}`);
 });
 afterAll(async () => {
   await testDb?.close();
 });
 
-const rows = async () => (await testDb.pglite.query<{ id: string }>(`SELECT id FROM ${TABLE} ORDER BY id`)).rows.map(({ id }) => id);
+const rows = async () => (await testDb.query<{ id: string }>(`SELECT id FROM ${TABLE} ORDER BY id`)).rows.map(({ id }) => id);
 const outboxCount = async () =>
-  Number((await testDb.pglite.query<{ count: string }>(`SELECT count(*) AS count FROM ${OUTBOX_TABLE}`)).rows[0]?.count ?? 0);
+  Number((await testDb.query<{ count: string }>(`SELECT count(*) AS count FROM ${OUTBOX_TABLE}`)).rows[0]?.count ?? 0);
 
 test("commits writes and integration events atomically, then dispatches domain events in-process", async () => {
   const dispatchInProcess = vi.fn(async () => {});

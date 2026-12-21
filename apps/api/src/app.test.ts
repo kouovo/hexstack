@@ -267,3 +267,48 @@ describe("CSRF", () => {
     expect(sessionStore.rows.size).toBe(1);
   });
 });
+
+describe("probes and cookie config slice", () => {
+  test("GET /health is always 200; GET /readyz reflects dependency checks without leaking internals", async () => {
+    expect((await app.request("/health")).status).toBe(200);
+    const ready = await app.request("/readyz");
+    expect(ready.status).toBe(200);
+    expect(await ready.json()).toEqual({ status: "ok", checks: { postgres: "ok", redis: "ok" } });
+
+    const degradedApp = createApp({
+      todo,
+      identity,
+      publicErrors,
+      trustedOrigins: [WEB_ORIGIN],
+      checkReadiness: async () => ({
+        status: "degraded",
+        checks: { postgres: "ok", redis: "error" },
+        outbox: { pending: 3, oldestAgeSeconds: 12 },
+      }),
+    });
+    const degraded = await degradedApp.request("/readyz");
+    expect(degraded.status).toBe(503);
+    expect(await degraded.json()).toEqual({
+      status: "degraded",
+      checks: { postgres: "ok", redis: "error" },
+      outbox: { pending: 3, oldestAgeSeconds: 12 },
+    });
+  });
+
+  test("sessionCookieSecure=false emits plain-HTTP app_session cookie without reading env", async () => {
+    const httpApp = createApp({
+      todo,
+      identity,
+      publicErrors,
+      trustedOrigins: [WEB_ORIGIN],
+      sessionCookieSecure: false,
+    });
+    const res = await httpApp.request("/rpc/auth/signUp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ json: ada }),
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toMatch(/^app_session=[\w-]+\.[\w-]+; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+$/);
+  });
+});

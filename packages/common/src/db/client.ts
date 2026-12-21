@@ -1,18 +1,18 @@
 import postgres from "postgres";
 
-import { env } from "../env";
+import type { DatabaseConfig } from "../env";
 
-export function requirePostgresUrl(): string {
-  if (!env.POSTGRES_URL) throw new Error("POSTGRES_URL is required");
-  return env.POSTGRES_URL;
+export function resolvePostgresUrl(config: Pick<DatabaseConfig, "url">): string {
+  if (!config.url) throw new Error("POSTGRES_URL is required");
+  return config.url;
 }
 
 /** Direct Postgres URL for session-dependent work (migrations); never routed through a transaction pooler. */
-export function requireDirectPostgresUrl(): string {
-  return env.POSTGRES_DIRECT_URL ?? requirePostgresUrl();
+export function resolveDirectPostgresUrl(config: Pick<DatabaseConfig, "url" | "directUrl">): string {
+  return config.directUrl ?? resolvePostgresUrl(config);
 }
 
 /** Creates a postgres.js client from explicit connection parameters. */
-export function createPostgresClient(url = requirePostgresUrl(), options: { readonly prepare?: boolean } = {}) {
-  return postgres(url, { prepare: options.prepare ?? env.POSTGRES_PREPARE });
+export function createPostgresClient(url: string, options: { readonly prepare?: boolean } = {}) {
+  return postgres(url, { prepare: options.prepare ?? true });
 }

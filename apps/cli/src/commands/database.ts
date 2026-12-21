@@ -1,3 +1,4 @@
+import { parseAppConfig } from "@app/common/env";
 import { Command } from "clipanion";
 
 import { AppCommand } from "../base-command";
@@ -9,8 +10,12 @@ export class DatabaseMigrateCliCommand extends AppCommand {
   static override usage = Command.Usage({ description: "Apply pending database migrations" });
 
   async execute(): Promise<number> {
+    const config = parseAppConfig(process.env);
     const persistence = await loadPersistence();
-    await persistence.migrate({ migrationsRoot: resolveMigrationsRoot() });
+    await persistence.migrate({
+      databaseUrl: persistence.resolveDirectPostgresUrl(config.db),
+      migrationsRoot: resolveMigrationsRoot(),
+    });
     this.write({ ok: true });
     return 0;
   }

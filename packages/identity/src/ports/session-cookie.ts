@@ -1,35 +1,45 @@
-import { env } from "@app/common/env";
+export type SessionCookieOptions = {
+  /** Adds `Secure` and uses the `__Host-` prefix. Keep true in production; Safari needs false for plain-http localhost. */
+  readonly secure: boolean;
+};
+
+export interface SessionCookie {
+  readonly name: string;
+  serialize(token: string, expiresAt: Date, now?: Date): string;
+  clear(): string;
+  read(cookieHeader: string | null | undefined): string | undefined;
+}
 
 /**
- * __Host- prevents subdomains from injecting a Domain cookie with the same name.
- * Its mandatory Secure attribute is incompatible with plain-HTTP development, so use a local-only fallback.
+ * Creates a cookie codec bound to an explicit `secure` setting (no module-level env reads).
+ * `__Host-` prevents subdomains from injecting a Domain cookie with the same name; plain-HTTP
+ * local development falls back to `app_session`.
  */
-export const SESSION_COOKIE_NAME = env.SESSION_COOKIE_SECURE ? "__Host-app_session" : "app_session";
+export function createSessionCookie({ secure }: SessionCookieOptions): SessionCookie {
+  const name = secure ? "__Host-app_session" : "app_session";
 
-/**
- * HttpOnly: page scripts (and malicious dependencies) cannot read the token.
- * SameSite=Lax: not sent on cross-site subrequests; CSRF is additionally checked on the server (Origin).
- * Secure: HTTPS only (Chrome/Firefox also allow http://localhost; Safari does not -> SESSION_COOKIE_SECURE=false).
- */
-function attributes(maxAgeSeconds: number): string {
-  return ["Path=/", "HttpOnly", "SameSite=Lax", `Max-Age=${maxAgeSeconds}`, ...(env.SESSION_COOKIE_SECURE ? ["Secure"] : [])].join("; ");
+  const attributes = (maxAgeSeconds: number): string =>
+    ["Path=/", "HttpOnly", "SameSite=Lax", `Max-Age=${maxAgeSeconds}`, ...(secure ? ["Secure"] : [])].join("; ");
+
+  return {
+    name,
+    serialize(token: string, expiresAt: Date, now = new Date()): string {
+      const maxAge = Math.max(0, Math.floor((expiresAt.getTime() - now.getTime()) / 1000));
+      return `${name}=${token}; ${attributes(maxAge)}`;
+    },
+    clear(): string {
+      return `${name}=; ${attributes(0)}`;
+    },
+    read(cookieHeader: string | null | undefined): string | undefined {
+      if (!cookieHeader) return undefined;
+      for (const part of cookieHeader.split(";")) {
+        const [partName, ...value] = part.trim().split("=");
+        if (partName === name) return value.join("=") || undefined;
+      }
+      return undefined;
+    },
+  };
 }
 
-export function serializeSessionCookie(token: string, expiresAt: Date, now = new Date()): string {
-  const maxAge = Math.max(0, Math.floor((expiresAt.getTime() - now.getTime()) / 1000));
-  return `${SESSION_COOKIE_NAME}=${token}; ${attributes(maxAge)}`;
-}
-
-export function serializeClearedSessionCookie(): string {
-  return `${SESSION_COOKIE_NAME}=; ${attributes(0)}`;
-}
-
-/** Reads the session token from a Cookie header without allocating a full parse. */
-export function readSessionToken(cookieHeader: string | null | undefined): string | undefined {
-  if (!cookieHeader) return undefined;
-  for (const part of cookieHeader.split(";")) {
-    const [name, ...value] = part.trim().split("=");
-    if (name === SESSION_COOKIE_NAME) return value.join("=") || undefined;
-  }
-  return undefined;
-}
+/** Secure-by-default cookie codec for callers that do not override `SESSION_COOKIE_SECURE`. */
+export const defaultSessionCookie = createSessionCookie({ secure: true });

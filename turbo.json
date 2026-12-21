@@ -20,7 +20,8 @@
     },
     "test": {
       "dependsOn": ["^test"],
-      "cache": false
+      "cache": false,
+      "passThroughEnv": ["TEST_POSTGRES_URL"]
     },
     "check-types": {
       "dependsOn": ["^check-types"]
@@ -42,7 +43,9 @@
         "DB_HEAVY_STATEMENT_TIMEOUT_MS",
         "OUTBOX_POLL_INTERVAL_MS",
         "DOMAIN_EVENT_JOB_ATTEMPTS",
-        "DOMAIN_EVENT_JOB_BACKOFF_MS"
+        "DOMAIN_EVENT_JOB_BACKOFF_MS",
+        "OUTBOX_BACKLOG_WARN_COUNT",
+        "OUTBOX_BACKLOG_WARN_AGE_SECONDS"
       ]
     }
   }

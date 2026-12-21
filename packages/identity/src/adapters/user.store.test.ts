@@ -30,7 +30,7 @@ beforeAll(async () => {
   testDb = await createTestDatabase();
 }, 30_000);
 beforeEach(async () => {
-  await testDb.pglite.exec(`DELETE FROM ${SESSION_TABLE}; DELETE FROM ${USER_TABLE};`);
+  await testDb.exec(`DELETE FROM ${SESSION_TABLE}; DELETE FROM ${USER_TABLE};`);
 });
 afterAll(async () => {
   await testDb?.close();
@@ -124,7 +124,7 @@ test("role changes persist; the CHECK constraint rejects unknown roles at the da
   );
   const loaded = ok(await testDb.runInTx(async (tx) => Result.ok({ value: await userStore.findById(tx, user.id) })));
   expect(loaded?.role).toBe("admin");
-  await expect(testDb.pglite.exec(`UPDATE ${USER_TABLE} SET role = 'root'`)).rejects.toThrow();
+  await expect(testDb.exec(`UPDATE ${USER_TABLE} SET role = 'root'`)).rejects.toThrow();
 });
 
 test("sessions: only the secret hash is stored; validate / refresh / revoke work against the table", async () => {
@@ -155,7 +155,7 @@ test("expired sessions are cleaned up; deleting a user cascades to their session
   const live = await sessions.start(user.id);
   expect(await sessions.deleteExpired()).toBe(1);
 
-  await testDb.pglite.exec(`DELETE FROM ${USER_TABLE}`);
+  await testDb.exec(`DELETE FROM ${USER_TABLE}`);
   expect(await sessionStore.findById(live.session.id)).toBeUndefined();
 });
 

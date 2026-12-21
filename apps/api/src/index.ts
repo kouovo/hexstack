@@ -1,13 +1,14 @@
-import { env } from "@app/common/env";
+import { parseAppConfig } from "@app/common/env";
 import { serve } from "@hono/node-server";
 
 import pkg from "../package.json";
 import { appLogger } from "./middlewares/logger";
 import { createApiRuntime } from "./runtime";
 
-const runtime = createApiRuntime();
+const config = parseAppConfig(process.env);
+const runtime = createApiRuntime(config);
 
-const server = serve({ fetch: runtime.app.fetch, port: env.PORT }, (info) => {
+const server = serve({ fetch: runtime.app.fetch, port: config.http.port }, (info) => {
   appLogger.info({ version: pkg.version }, `App is running at ${info.address}:${info.port}`);
 });
 

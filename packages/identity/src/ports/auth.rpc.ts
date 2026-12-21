@@ -4,16 +4,22 @@ import { reportRpcResult, rpcMutation, rpcQuery } from "@app/common/rpc";
 import type { AuthResult, CurrentUserDTO } from "../app/auth.dto";
 import type { IdentityApp } from "../app/create-identity-app";
 import { signInInput, signUpInput } from "../app/use-cases";
-import { serializeClearedSessionCookie, serializeSessionCookie } from "./session-cookie";
+import { defaultSessionCookie, type SessionCookie } from "./session-cookie";
+
+export type AuthRouterOptions = {
+  readonly sessionCookie?: SessionCookie;
+};
 
 /** The token only ever travels in the HttpOnly cookie, never in a response body. */
-function issueSession(headers: Headers | undefined, { user, token, expiresAt }: AuthResult) {
-  headers?.append("set-cookie", serializeSessionCookie(token, expiresAt));
+function issueSession(cookie: SessionCookie, headers: Headers | undefined, { user, token, expiresAt }: AuthResult) {
+  headers?.append("set-cookie", cookie.serialize(token, expiresAt));
   return { user };
 }
 
 /** Inbound oRPC port for authentication; closes over the typed IdentityApp. */
-export function createAuthRouter(app: IdentityApp) {
+export function createAuthRouter(app: IdentityApp, options: AuthRouterOptions = {}) {
+  const cookie = options.sessionCookie ?? defaultSessionCookie;
+
   return {
     signUp: rpcMutation
       .meta({ public: true })
@@ -21,7 +27,7 @@ export function createAuthRouter(app: IdentityApp) {
       .handler(async ({ input, context }) => {
         const clientKey = context.callContext.clientAddress ?? "unknown";
         const result = reportRpcResult(await app.signUp(context.callContext, { ...input, clientKey }));
-        return issueSession(context.resHeaders, result);
+        return issueSession(cookie, context.resHeaders, result);
       }),
 
     signIn: rpcMutation
@@ -29,20 +35,20 @@ export function createAuthRouter(app: IdentityApp) {
       .input(signInInput)
       .handler(async ({ input, context }) => {
         const result = reportRpcResult(await app.signIn(context.callContext, input));
-        return issueSession(context.resHeaders, result);
+        return issueSession(cookie, context.resHeaders, result);
       }),
 
     signOut: rpcMutation.handler(async ({ context }) => {
       const principal = reportRpcResult(requirePrincipal(context.callContext));
       reportRpcResult(await app.signOut(context.callContext, { sessionId: principal.sessionId }));
-      context.resHeaders?.append("set-cookie", serializeClearedSessionCookie());
+      context.resHeaders?.append("set-cookie", cookie.clear());
       return { ok: true as const };
     }),
 
     signOutAll: rpcMutation.handler(async ({ context }) => {
       const principal = reportRpcResult(requirePrincipal(context.callContext));
       reportRpcResult(await app.signOutAll(context.callContext, { userId: principal.userId }));
-      context.resHeaders?.append("set-cookie", serializeClearedSessionCookie());
+      context.resHeaders?.append("set-cookie", cookie.clear());
       return { ok: true as const };
     }),
 

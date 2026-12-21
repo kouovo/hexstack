@@ -1,11 +1,10 @@
-import { createEnv } from "@t3-oss/env-core";
-
-import { serverEnvSchema } from "./schema";
-
-export const env = createEnv({
-  server: serverEnvSchema,
-  runtimeEnv: process.env,
-  emptyStringAsUndefined: true,
-});
-
+export {
+  parseAppConfig,
+  type AppConfig,
+  type AuthConfig,
+  type DatabaseConfig,
+  type HttpConfig,
+  type OutboxConfig,
+  type RedisConfig,
+} from "./config";
 export { envSchema, serverEnvSchema } from "./schema";

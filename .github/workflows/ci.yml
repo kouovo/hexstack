@@ -40,6 +40,10 @@ jobs:
       - run: pnpm format:check
       - run: pnpm check-types
       - run: pnpm test
+      - name: Run database & outbox tests against real Postgres 17
+        env:
+          TEST_POSTGRES_URL: postgres://app:app@localhost:5432/app
+        run: pnpm test
       - run: pnpm build
       - name: Migrate a fresh Postgres
         env:
