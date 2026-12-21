@@ -3,6 +3,7 @@ import { APPLICATION_TRANSACTION_PORT } from "@app/common/cqrs";
 import { FakeApplicationTransaction } from "@app/common/cqrs/testing";
 import { container } from "@app/common/di";
 import { DOMAIN_EVENT_OUTBOX } from "@app/common/events";
+import { pageOf } from "@app/common/pagination";
 import {
   identityContext,
   type SessionRepository,
@@ -35,11 +36,9 @@ const todoRepo: TodoRepository = {
   markCompletionNotified: async () => true,
 };
 const todoReader: TodoReader = {
-  list: async ({ status, limit }) =>
-    [...todos.values()]
+  list: async ({ status, limit, cursor }) => {
+    const rows = [...todos.values()]
       .filter((todo) => status === undefined || todo.status.value === status)
-      .slice(-limit)
-      .toReversed()
       .map((todo) => ({
         id: todo.id.value,
         title: todo.title.value,
@@ -48,7 +47,14 @@ const todoReader: TodoReader = {
         completionNotifiedAt: todo.completionNotifiedAt?.toISOString() ?? null,
         createdAt: todo.createdAt.toISOString(),
         updatedAt: todo.updatedAt.toISOString(),
-      })),
+      }))
+      .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+      .filter(
+        (todo) => cursor === undefined || todo.createdAt < cursor.createdAt || (todo.createdAt === cursor.createdAt && todo.id < cursor.id),
+      );
+    const page = pageOf(rows, limit, (todo) => ({ createdAt: todo.createdAt, id: todo.id }));
+    return { todos: page.items, nextCursor: page.nextCursor };
+  },
 };
 const userRepo: UserRepository = {
   insert: async (user) => {
@@ -59,11 +65,17 @@ const userRepo: UserRepository = {
   findOne: async (spec) => [...users.values()].find((user) => spec.isSatisfiedBy(user)),
 };
 const userReader: UserReader = {
-  list: async ({ email, limit }) =>
-    [...users.values()]
+  list: async ({ email, limit, cursor }) => {
+    const rows = [...users.values()]
       .filter((user) => email === undefined || user.email.value === email)
-      .slice(0, limit)
-      .map((user) => ({ id: user.id.value, email: user.email.value, role: user.role.value, createdAt: user.createdAt.toISOString() })),
+      .map((user) => ({ id: user.id.value, email: user.email.value, role: user.role.value, createdAt: user.createdAt.toISOString() }))
+      .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .filter(
+        (user) => cursor === undefined || user.createdAt > cursor.createdAt || (user.createdAt === cursor.createdAt && user.id > cursor.id),
+      );
+    const page = pageOf(rows, limit, (user) => ({ createdAt: user.createdAt, id: user.id }));
+    return { users: page.items, nextCursor: page.nextCursor };
+  },
   findById: async (id) => {
     const user = users.get(id);
     return user
@@ -156,7 +168,7 @@ describe("todo use cases over HTTP", () => {
     const listed = await app.request("/todos?status=open&limit=10", { headers: { cookie } });
     expect(listed.status).toBe(200);
     expect(listed.headers.get("content-type")).toContain("application/json");
-    const body = (await listed.json()) as { todos: { title: string; status: string }[] };
+    const body = (await listed.json()) as { todos: { title: string; status: string }[]; nextCursor: string | null };
     expect(body.todos.map((todo) => todo.title)).toEqual(expect.arrayContaining(["leave this open", "ship the rest example"]));
     expect(body.todos).toHaveLength(2);
     expect(body.todos.every((todo) => todo.status === "open")).toBe(true);
@@ -164,6 +176,7 @@ describe("todo use cases over HTTP", () => {
 
     expect((await app.request("/todos?status=nope", { headers: { cookie } })).status).toBe(400);
     expect((await app.request("/todos?limit=0", { headers: { cookie } })).status).toBe(400);
+    expect((await app.request("/todos?cursor=nope", { headers: { cookie } })).status).toBe(400);
     [...users.values()][0]!.changeRole(UserRole.create("viewer").unwrap());
     expect((await app.request("/todos", { headers: { cookie } })).status).toBe(200);
   });

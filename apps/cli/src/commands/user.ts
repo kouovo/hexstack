@@ -30,7 +30,7 @@ export class UserRoleCliCommand extends AppCommand {
     const mediator = await this.context.services.resolve<Mediator>(MEDIATOR);
     const found = await asOperator(() => mediator.query(ListUsersQuery, { email: email.value.value, limit: 1 }));
     if (Result.isError(found)) return this.fail("Failed to list users");
-    const user = found.value[0];
+    const user = found.value.users[0];
     if (!user) return this.fail("No account with this email; sign up first");
 
     const result = await asOperator(() => mediator.execute(AssignRoleCommand, { userId: user.id, role: role.value }));

@@ -11,9 +11,11 @@ const listTodosParams = listTodosInput.partial().optional();
 /** REST example: `GET /todos`; the query declares its own permission and the mediator enforces it. */
 export async function listTodos(c: Context): Promise<Response> {
   const limit = c.req.query("limit");
+  const cursor = c.req.query("cursor");
   const parsed = listTodosParams.safeParse({
     status: c.req.query("status"),
     limit: limit === undefined ? undefined : Number(limit),
+    cursor,
   });
   if (!parsed.success) {
     return c.json({ _tag: "InvalidInput", message: parsed.error.issues[0]?.message ?? "Invalid input" }, 400);
@@ -21,7 +23,7 @@ export async function listTodos(c: Context): Promise<Response> {
 
   const result = await container.resolve<Mediator>(MEDIATOR).query(ListTodosQuery, parsed.data ?? {});
   if (Result.isError(result)) return errorResponse(c, result.error);
-  return c.json({ todos: result.value });
+  return c.json({ todos: result.value.todos, nextCursor: result.value.nextCursor });
 }
 
 /** Expected failures project through the shared public error catalog; unprojected failures reach Hono's onError. */

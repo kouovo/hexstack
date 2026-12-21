@@ -22,7 +22,7 @@ export const CreateTodoCommand = defineCommand("todo.create", createTodoCommand,
 }).returns<Result<TodoDTO, never>>();
 export const ListTodosQuery = defineQuery("todo.list", listTodosQuery, {
   permissions: { todo: ["read"] },
-}).returns<Result<TodoDTO[], NotFoundError>>();
+}).returns<Result<TodoPage, never>>();
 ```
 
 The wire schema (`createTodoInput`) is what an RPC port validates; the command schema transforms the validated input

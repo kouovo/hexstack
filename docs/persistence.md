@@ -77,7 +77,8 @@ Shared helpers in [`@app/common/db`](../packages/common/src/db): `QueryVisitor` 
 
 Read-side adapters (`TodoReader`, `UserReader`) are separate from write repositories: they select only the columns
 their DTOs need, order and filter in SQL, and never hydrate aggregates. Queries do not use repositories or
-specifications.
+specifications. List reads use keyset pagination over `(created_at, id)`; the cursor codec lives in
+[`@app/common/pagination`](../packages/common/src/pagination/index.ts).
 
 ## Specifications
 

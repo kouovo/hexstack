@@ -15,7 +15,7 @@ export const client = createRPCClient({
 export const orpc = createTanstackQueryUtils(client);
 
 type Outputs = InferClientOutputs<typeof client>;
-export type Todo = Outputs["todo"]["list"][number];
+export type Todo = Outputs["todo"]["list"]["todos"][number];
 export type CurrentUser = NonNullable<Outputs["auth"]["me"]>;
 export type Permissions = CurrentUser["permissions"];
 

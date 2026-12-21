@@ -10,3 +10,9 @@ export interface TodoDTO {
   createdAt: string;
   updatedAt: string;
 }
+
+/** One keyset page of todos; `nextCursor` is null on the last page. */
+export interface TodoPage {
+  todos: TodoDTO[];
+  nextCursor: string | null;
+}

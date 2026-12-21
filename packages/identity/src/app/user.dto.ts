@@ -7,3 +7,9 @@ export interface UserDTO {
   role: RoleValue;
   createdAt: string;
 }
+
+/** One keyset page of users; `nextCursor` is null on the last page. */
+export interface UserPage {
+  users: UserDTO[];
+  nextCursor: string | null;
+}

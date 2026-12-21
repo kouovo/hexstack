@@ -37,8 +37,11 @@ Specifications: `TodoIdSpecification`, `TodoTitleSpecification`, `TodoStatusSpec
 | `ArchiveTodoCommand`  | `todo.archive`  | `todo:archive`  | [archive-todo.command.ts](../packages/todo/src/app/command/archive-todo.command.ts)     |
 | `ListTodosQuery`      | `todo.list`     | `todo:read`     | [list-todos.query.ts](../packages/todo/src/app/query/list-todos.query.ts)               |
 
-All return [`TodoDTO`](../packages/todo/src/app/todo.dto.ts) (`ListTodosQuery`: an array). `ListTodosQuery` reads
-through `TodoReader`, which maps table rows directly to DTOs without loading aggregates.
+Commands return [`TodoDTO`](../packages/todo/src/app/todo.dto.ts); `ListTodosQuery` returns a
+[`TodoPage`](../packages/todo/src/app/todo.dto.ts) (`{ todos, nextCursor }`, newest first by `(created_at, id)`). It
+reads through `TodoReader`, which maps table rows directly to DTOs without loading aggregates and uses keyset
+pagination: it fetches `limit + 1` rows, compares `(created_at, id)` against the decoded cursor, and emits the next
+cursor from the last kept row.
 
 ### Events
 
@@ -90,6 +93,8 @@ Value objects: `UserId`, `UserEmail` (trimmed, lowercased), `UserRole`, `Passwor
 | `ListUsersQuery`      | `user.list`         | `user:list`      | [list-users.query.ts](../packages/identity/src/app/query/list-users.query.ts)                  |
 | `AssignRoleCommand`   | `user.assign-role`  | `user:assignRole` | [assign-role.command.ts](../packages/identity/src/app/command/assign-role.command.ts)         |
 
+`ListUsersQuery` returns a [`UserPage`](../packages/identity/src/app/user.dto.ts) (`{ users, nextCursor }`, oldest
+first by `(created_at, id)`) through `UserReader`, using the same keyset cursor as todo lists.
 [`SessionService`](../packages/identity/src/app/session.service.ts) creates, validates, refreshes and deletes sessions;
 the HTTP authentication middleware and the session cleanup job use it directly.
 

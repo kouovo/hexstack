@@ -1,6 +1,7 @@
 import { DomainEventTracker } from "@app/common/cqrs";
 import { FakeApplicationTransaction, parsedHandler } from "@app/common/cqrs/testing";
 import { outboxEventNames } from "@app/common/events";
+import { pageOf } from "@app/common/pagination";
 import { Result } from "better-result";
 import { describe, expect, test, vi } from "vitest";
 
@@ -62,13 +63,18 @@ function setup() {
   const create = new CreateTodoCommandHandler(repo, transaction);
   const complete = new CompleteTodoCommandHandler(repo, transaction);
   const reader: TodoReader = {
-    list: async ({ status, limit }) =>
-      [...repo.rows.values()]
-        .map(({ todo }) => todo)
-        .filter((todo) => status === undefined || todo.status.value === status)
-        .toSorted((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-        .slice(0, limit)
-        .map(toTodoDTO),
+    list: async ({ status, limit, cursor }) => {
+      const rows = [...repo.rows.values()]
+        .map(({ todo }) => toTodoDTO(todo))
+        .filter((todo) => status === undefined || todo.status === status)
+        .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+        .filter(
+          (todo) =>
+            cursor === undefined || todo.createdAt < cursor.createdAt || (todo.createdAt === cursor.createdAt && todo.id < cursor.id),
+        );
+      const page = pageOf(rows, limit, (todo) => ({ createdAt: todo.createdAt, id: todo.id }));
+      return { todos: page.items, nextCursor: page.nextCursor };
+    },
   };
   const list = new ListTodosQueryHandler(reader);
   return {
@@ -166,9 +172,31 @@ describe("list query", () => {
     ok(await s.create.execute({ title: "b" }));
     ok(await s.complete.execute({ todoId: a.id }));
 
-    expect(ok(await s.list.execute({ limit: 50 }))).toHaveLength(2);
-    expect(ok(await s.list.execute({ status: "completed", limit: 50 }))).toEqual([expect.objectContaining({ id: a.id })]);
-    expect(ok(await s.list.execute({ status: "archived", limit: 50 }))).toEqual([]);
+    expect(ok(await s.list.execute({ limit: 50 })).todos).toHaveLength(2);
+    expect(ok(await s.list.execute({ status: "completed", limit: 50 })).todos).toEqual([expect.objectContaining({ id: a.id })]);
+    expect(ok(await s.list.execute({ status: "archived", limit: 50 })).todos).toEqual([]);
+  });
+
+  test("a cursor continues after the last row and an invalid cursor fails validation", async () => {
+    const s = setup();
+    const created = [
+      ok(await s.create.execute({ title: "a" })),
+      ok(await s.create.execute({ title: "b" })),
+      ok(await s.create.execute({ title: "c" })),
+    ];
+
+    const first = ok(await s.list.execute({ limit: 2 }));
+    expect(first.todos).toHaveLength(2);
+    expect(first.nextCursor).not.toBeNull();
+
+    const second = ok(await s.list.execute({ limit: 2, cursor: first.nextCursor ?? undefined }));
+    expect(second.todos).toHaveLength(1);
+    expect(second.nextCursor).toBeNull();
+
+    const seen = [...first.todos, ...second.todos].map((todo) => todo.id);
+    expect(new Set(seen)).toEqual(new Set(created.map((todo) => todo.id)));
+
+    await expect(s.list.execute({ limit: 2, cursor: "not-a-cursor" })).rejects.toThrow("Invalid cursor");
   });
 });
 

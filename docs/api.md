@@ -56,12 +56,12 @@ point.
 | `auth.signOut`       | mutation | signed in         | —                                             | `{ ok: true }`          |
 | `auth.signOutAll`    | mutation | signed in         | —                                             | `{ ok: true }`          |
 | `auth.me`            | query    | public            | —                                             | `{ user, permissions }` or `null` |
-| `user.list`          | query    | `user:list`       | `{ email?, limit? }`                          | `UserDTO[]`            |
+| `user.list`          | query    | `user:list`       | `{ email?, limit?, cursor? }`                 | `{ users, nextCursor }` |
 | `user.assignRole`    | mutation | `user:assignRole` | `{ userId, role }`                            | `UserDTO`              |
 | `todo.create`        | mutation | `todo:create`     | `{ title }`                                   | `TodoDTO`              |
 | `todo.complete`      | mutation | `todo:complete`   | `{ todoId }`                                  | `TodoDTO`              |
 | `todo.archive`       | mutation | `todo:archive`    | `{ todoId }`                                  | `TodoDTO`              |
-| `todo.list`          | query    | `todo:read`       | `{ status?, limit? }`                         | `TodoDTO[]`            |
+| `todo.list`          | query    | `todo:read`       | `{ status?, limit?, cursor? }`                | `{ todos, nextCursor }` |
 
 The session token is only ever sent in the `HttpOnly` cookie, never in a response body. The wire format is oRPC's
 (`{ "json": … }` envelope). Errors: see [errors.md](errors.md#http-and-rpc).
@@ -69,6 +69,11 @@ The session token is only ever sent in the `HttpOnly` cookie, never in a respons
 DTOs: [`TodoDTO`](../packages/todo/src/app/todo.dto.ts) (`id`, `title`, `status`, `completedAt`,
 `completionNotifiedAt`, `createdAt`, `updatedAt`), [`UserDTO`](../packages/identity/src/app/user.dto.ts)
 (`id`, `email`, `role`, `createdAt`).
+
+List queries return keyset pages: `{ users | todos, nextCursor }`. Pass the previous page's `nextCursor` as `cursor`
+to continue; `nextCursor` is `null` on the last page. Cursors are opaque base64url strings encoding the full
+`(created_at, id)` ordering tuple, so pages stay stable while new rows arrive and never skip or repeat a row. An
+invalid cursor is a 400 (`InvalidInput`). List order is fixed per endpoint: users oldest first, todos newest first.
 
 ## REST: `GET /todos`
 
@@ -78,13 +83,14 @@ A hand-written adapter for the same `ListTodosQuery` as `todo.list`.
 | --------- | ----------------------------------- | ------- |
 | `status`  | `open` \| `completed` \| `archived` | any     |
 | `limit`   | integer 1–100                       | 50      |
+| `cursor`  | opaque `nextCursor` from the previous page | first page |
 
-| Response                                 | When                                    |
-| ---------------------------------------- | --------------------------------------- |
-| 200 `{ "todos": [TodoDTO, …] }`         | Success                                 |
-| 401 `{ "_tag": "UnauthorizedError" }` | No valid session                        |
-| 403 `{ "_tag": "ForbiddenError" }`    | Role lacks `todo:read`                  |
-| 400 `{ "_tag": "InvalidInput" }`          | `status` or `limit` fails the schema    |
+| Response                                                            | When                                    |
+| ------------------------------------------------------------------- | --------------------------------------- |
+| 200 `{ "todos": [TodoDTO, …], "nextCursor": string \| null }`       | Success                                 |
+| 401 `{ "_tag": "UnauthorizedError" }`                              | No valid session                        |
+| 403 `{ "_tag": "ForbiddenError" }`                                 | Role lacks `todo:read`                  |
+| 400 `{ "_tag": "InvalidInput" }`                                    | `status`, `limit` or `cursor` is invalid |
 
 Hono routes do not run oRPC middleware, but the route dispatches the same `ListTodosQuery` through the mediator, so the
 use case's declared `todo:read` permission is enforced there. Expected failures project through the public error

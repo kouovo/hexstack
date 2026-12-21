@@ -2,6 +2,7 @@ import { composeAuthorizationPolicy } from "@app/common/auth";
 import { DomainEventTracker } from "@app/common/cqrs";
 import { FakeApplicationTransaction, parsedHandler } from "@app/common/cqrs/testing";
 import { NotFoundError } from "@app/common/errors";
+import { pageOf } from "@app/common/pagination";
 import { Result } from "better-result";
 import { describe, expect, test, vi } from "vitest";
 
@@ -100,11 +101,18 @@ function setup() {
   const sessionRows = new InMemorySessions();
   const limiter = { consume: vi.fn<RateLimiter["consume"]>(async () => Result.ok(true)) };
   const userReader: UserReader = {
-    list: async ({ email, limit }) =>
-      [...users.rows.values()]
+    list: async ({ email, limit, cursor }) => {
+      const rows = [...users.rows.values()]
         .filter((user) => email === undefined || user.email.value === email)
-        .slice(0, limit)
-        .map(toUserDTO),
+        .map(toUserDTO)
+        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+        .filter(
+          (user) =>
+            cursor === undefined || user.createdAt > cursor.createdAt || (user.createdAt === cursor.createdAt && user.id > cursor.id),
+        );
+      const page = pageOf(rows, limit, (user) => ({ createdAt: user.createdAt, id: user.id }));
+      return { users: page.items, nextCursor: page.nextCursor };
+    },
     findById: async (id) => {
       const user = users.rows.get(id);
       return user ? toUserDTO(user) : undefined;

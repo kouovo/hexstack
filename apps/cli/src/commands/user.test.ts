@@ -14,9 +14,10 @@ function setup(found = true) {
   const user = UserEntity.signUp(UserEmail.create("ada@example.com").unwrap(), PasswordHash.rehydrate("$stub"));
   const execute = vi.fn(async () => Result.ok({ id: user.id.value, email: user.email.value, role: "admin" }));
   const query = vi.fn(async () =>
-    Result.ok(
-      found ? [{ id: user.id.value, email: user.email.value, role: "member", createdAt: new Date(0), updatedAt: new Date(0) }] : [],
-    ),
+    Result.ok({
+      users: found ? [{ id: user.id.value, email: user.email.value, role: "member", createdAt: new Date(0).toISOString() }] : [],
+      nextCursor: null,
+    }),
   );
   const resolve = vi.fn(async (token: InjectionToken<unknown>): Promise<unknown> => {
     if (token === MEDIATOR) return { execute, query };

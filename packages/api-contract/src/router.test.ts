@@ -6,6 +6,7 @@ import { APPLICATION_TRANSACTION_PORT } from "@app/common/cqrs";
 import { FakeApplicationTransaction } from "@app/common/cqrs/testing";
 import { container } from "@app/common/di";
 import { DOMAIN_EVENT_OUTBOX } from "@app/common/events";
+import { pageOf } from "@app/common/pagination";
 import {
   IDENTITY_HANDLERS,
   identityContext,
@@ -43,11 +44,9 @@ const todoRepo: TodoRepository = {
   markCompletionNotified: async () => true,
 };
 const todoReader: TodoReader = {
-  list: async ({ status, limit }) =>
-    [...todos.values()]
+  list: async ({ status, limit, cursor }) => {
+    const rows = [...todos.values()]
       .filter((todo) => status === undefined || todo.status.value === status)
-      .slice(-limit)
-      .toReversed()
       .map((todo) => ({
         id: todo.id.value,
         title: todo.title.value,
@@ -56,7 +55,14 @@ const todoReader: TodoReader = {
         completionNotifiedAt: todo.completionNotifiedAt?.toISOString() ?? null,
         createdAt: todo.createdAt.toISOString(),
         updatedAt: todo.updatedAt.toISOString(),
-      })),
+      }))
+      .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+      .filter(
+        (todo) => cursor === undefined || todo.createdAt < cursor.createdAt || (todo.createdAt === cursor.createdAt && todo.id < cursor.id),
+      );
+    const page = pageOf(rows, limit, (todo) => ({ createdAt: todo.createdAt, id: todo.id }));
+    return { todos: page.items, nextCursor: page.nextCursor };
+  },
 };
 
 const users = new Map<string, UserEntity>();
@@ -69,11 +75,17 @@ const userRepo: UserRepository = {
   update: async (user) => void users.set(user.id.value, user),
 };
 const userReader: UserReader = {
-  list: async ({ email, limit }) =>
-    [...users.values()]
+  list: async ({ email, limit, cursor }) => {
+    const rows = [...users.values()]
       .filter((user) => email === undefined || user.email.value === email)
-      .slice(0, limit)
-      .map((user) => ({ id: user.id.value, email: user.email.value, role: user.role.value, createdAt: user.createdAt.toISOString() })),
+      .map((user) => ({ id: user.id.value, email: user.email.value, role: user.role.value, createdAt: user.createdAt.toISOString() }))
+      .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .filter(
+        (user) => cursor === undefined || user.createdAt > cursor.createdAt || (user.createdAt === cursor.createdAt && user.id > cursor.id),
+      );
+    const page = pageOf(rows, limit, (user) => ({ createdAt: user.createdAt, id: user.id }));
+    return { users: page.items, nextCursor: page.nextCursor };
+  },
   findById: async (id) => {
     const user = users.get(id);
     return user
@@ -142,7 +154,8 @@ describe("authentication (secure by default)", () => {
 describe("RBAC via meta.permissions", () => {
   test("viewer: read only", async () => {
     const viewer = clientAs(seedUser("viewer"));
-    await expect(viewer((c) => c.todo.list())).resolves.toEqual(expect.any(Array));
+    await expect(viewer((c) => c.todo.list())).resolves.toEqual({ todos: expect.any(Array), nextCursor: null });
+    await expect(viewer((c) => c.todo.list({ cursor: "not-a-cursor" }))).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(viewer((c) => c.todo.create({ title: "nope" }))).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
@@ -160,7 +173,7 @@ describe("RBAC via meta.permissions", () => {
     const todo = await admin((c) => c.todo.create({ title: "admin" }));
     expect((await admin((c) => c.todo.archive({ todoId: todo.id }))).status).toBe("archived");
     expect(await admin((c) => c.user.assignRole({ userId: target.userId, role: "member" }))).toMatchObject({ role: "member" });
-    expect((await admin((c) => c.user.list())).map((u) => u.role)).toContain("admin");
+    expect((await admin((c) => c.user.list())).users.map((u) => u.role)).toContain("admin");
   });
 
   test("domain errors still map to typed errors behind the RBAC check", async () => {

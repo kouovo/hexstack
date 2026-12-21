@@ -13,8 +13,8 @@ const NOTIFICATION_POLL_INTERVAL_MS = 1_000;
 /** Stop polling when the job never arrives (e.g. it exhausted retries), so a broken job cannot poll forever. */
 const NOTIFICATION_POLL_MAX_MS = 60_000;
 
-const awaitsNotification = (todos: readonly Todo[] | undefined): boolean =>
-  todos?.some((todo) => todo.status === "completed" && !todo.completionNotifiedAt) ?? false;
+const awaitsNotification = (page: { todos: readonly Todo[] } | undefined): boolean =>
+  page?.todos.some((todo) => todo.status === "completed" && !todo.completionNotifiedAt) ?? false;
 
 export function Todos({ permissions }: { permissions: Permissions }) {
   const queryClient = useQueryClient();
@@ -87,11 +87,11 @@ export function Todos({ permissions }: { permissions: Permissions }) {
 
       {todos.isPending ? (
         <p className="text-neutral-500">Loading…</p>
-      ) : todos.data?.length === 0 ? (
+      ) : todos.data?.todos.length === 0 ? (
         <p className="text-neutral-500">Nothing here.</p>
       ) : (
         <ul className="divide-y divide-neutral-200 rounded border border-neutral-200 bg-white">
-          {todos.data?.map((todo) => (
+          {todos.data?.todos.map((todo) => (
             <TodoRow
               key={todo.id}
               todo={todo}

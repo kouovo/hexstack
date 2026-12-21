@@ -1,4 +1,5 @@
 import { createTestDatabase, type TestDatabase } from "@app/common/db/testing";
+import { decodeCursor } from "@app/common/pagination";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 
 import { TODO_TABLE } from "./todo.database";
@@ -40,11 +41,11 @@ test("lists todo read models newest first with optional status filter and limit"
   await insertTodo("todo_b", "b", "completed", at(2));
   await insertTodo("todo_c", "c", "open", at(3));
 
-  expect((await reader.list({ limit: 10 })).map((todo) => todo.title)).toEqual(["c", "b", "a"]);
-  expect((await reader.list({ status: "open", limit: 10 })).map((todo) => todo.title)).toEqual(["c", "a"]);
-  expect((await reader.list({ limit: 2 })).map((todo) => todo.title)).toEqual(["c", "b"]);
+  expect((await reader.list({ limit: 10 })).todos.map((todo) => todo.title)).toEqual(["c", "b", "a"]);
+  expect((await reader.list({ status: "open", limit: 10 })).todos.map((todo) => todo.title)).toEqual(["c", "a"]);
+  expect((await reader.list({ limit: 2 })).todos.map((todo) => todo.title)).toEqual(["c", "b"]);
 
-  expect(await reader.list({ status: "open", limit: 10 })).toContainEqual({
+  expect((await reader.list({ status: "open", limit: 10 })).todos).toContainEqual({
     id: "todo_a",
     title: "a",
     status: "open",
@@ -53,4 +54,18 @@ test("lists todo read models newest first with optional status filter and limit"
     createdAt: at(1).toISOString(),
     updatedAt: at(1).toISOString(),
   });
+});
+
+test("paginates newest first with the (created_at, id) keyset cursor", async () => {
+  await insertTodo("todo_a", "a", "open", at(1));
+  await insertTodo("todo_c", "c", "open", at(2));
+  await insertTodo("todo_b", "b", "open", at(2));
+
+  const first = await reader.list({ limit: 2 });
+  expect(first.todos.map((todo) => todo.id)).toEqual(["todo_c", "todo_b"]);
+  expect(decodeCursor(first.nextCursor ?? "")).toEqual({ createdAt: at(2).toISOString(), id: "todo_b" });
+
+  const second = await reader.list({ limit: 2, cursor: decodeCursor(first.nextCursor ?? "") });
+  expect(second.todos.map((todo) => todo.id)).toEqual(["todo_a"]);
+  expect(second.nextCursor).toBeNull();
 });

@@ -41,7 +41,7 @@ export function Users({ currentUserId, canAssignRole }: { currentUserId: string;
         <p>Loading users…</p>
       ) : (
         <ul className="divide-y divide-neutral-200 rounded border border-neutral-200 bg-white">
-          {users.data?.map((user) => (
+          {users.data?.users.map((user) => (
             <li key={user.id} className="flex items-center gap-3 px-3 py-2 text-sm">
               <span className="flex-1">
                 {user.email}
