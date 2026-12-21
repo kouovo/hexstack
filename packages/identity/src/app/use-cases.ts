@@ -146,7 +146,7 @@ export function makeSignUp(deps: {
       const inserted = await deps.userStore.insert(tx, user);
       if (Result.isError(inserted)) return Result.err(inserted.error);
       const session = await deps.sessions.start(user.id, { tx, at: now });
-      return Result.ok({ value: session, events });
+      return Result.ok({ value: session, domainEvents: events });
     });
     if (Result.isError(started)) return Result.err(started.error);
 
@@ -201,7 +201,7 @@ export function makeAssignRole(deps: { readonly userStore: UserStore; readonly r
       if (!current) return Result.err(new NotFoundError(`User ${input.userId} not found`));
       const { user: next, changed, events } = changeUserRole(current, input.role, deps.now());
       if (changed) await deps.userStore.update(tx, next);
-      return Result.ok({ value: next, events });
+      return Result.ok({ value: next, domainEvents: events });
     });
     return saved.map(toUserDTO);
   };

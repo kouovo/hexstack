@@ -1,7 +1,7 @@
 import { composeAuthorizationPolicy } from "@app/common/auth";
 import { createCallContext } from "@app/common/context";
 import { createFakeTxRunner } from "@app/common/cqrs/testing";
-import { createInProcessEventBus, subscribe } from "@app/common/events";
+import { createInProcessDispatcher, subscribeDomain } from "@app/common/events";
 import { Result } from "better-result";
 import { describe, expect, test, vi } from "vitest";
 
@@ -13,7 +13,7 @@ import { TodoCreatedEvent } from "../domain/todo/events/todo-created.event";
 import { todoPermissionDeclaration } from "../domain/todo/permissions";
 import { completeTodo, createTodo } from "../domain/todo/todo";
 import { parseTodoTitle } from "../domain/todo/todo-title";
-import { TODO_OUTBOX_EVENTS } from "../ports/events";
+import { TodoCompletedIntegrationEvent } from "../ports/integration-events";
 import { createTodoApp } from "./create-todo-app";
 import { createNotifyTodoCompletedHandler } from "./event-handlers";
 
@@ -31,32 +31,35 @@ const adminCtx = createCallContext({
 function setup() {
   const order: string[] = [];
   const outbox = vi.fn(async () => {});
-  const eventBus = vi.fn(async () => {});
+  const domainBus = vi.fn(async () => {});
   const todoStore = createMemoryTodoStore();
   const todoReader = createMemoryTodoReader(() => todoStore.rows.values());
   const runInTx = createFakeTxRunner({
     log: order,
-    durableEventNames: new Set(TODO_OUTBOX_EVENTS),
     appendOutbox: outbox,
-    publishInProcess: eventBus,
+    dispatchInProcess: domainBus,
   });
   const app = createTodoApp({ todoStore, todoReader, runInTx, authPolicy });
-  return { todoStore, order, outbox, eventBus, app };
+  return { todoStore, order, outbox, domainBus, app };
 }
 
 describe("todo use cases", () => {
-  test("complete appends TodoCompletedEvent to the outbox inside the transaction and broadcasts after commit", async () => {
+  test("complete appends TodoCompletedIntegrationEvent to outbox inside tx and dispatches TodoCompletedEvent in-process after commit", async () => {
     const s = setup();
     const created = ok(await s.app.create(adminCtx, { title: "ship it" }));
-    s.outbox.mockClear();
+    expect(s.outbox).not.toHaveBeenCalled();
 
     const completed = ok(await s.app.complete(adminCtx, { todoId: created.id }));
 
     expect(completed.status).toBe("completed");
     expect(s.outbox).toHaveBeenCalledExactlyOnceWith([
-      expect.objectContaining({ event: TodoCompletedEvent, payload: expect.objectContaining({ todoId: created.id }) }),
+      expect.objectContaining({
+        kind: "integration",
+        name: TodoCompletedIntegrationEvent.name,
+        payload: expect.objectContaining({ todoId: created.id }),
+      }),
     ]);
-    expect(s.eventBus).toHaveBeenLastCalledWith([expect.objectContaining({ event: TodoCompletedEvent })]);
+    expect(s.domainBus).toHaveBeenLastCalledWith([expect.objectContaining({ kind: "domain", name: TodoCompletedEvent.name })]);
   });
 
   test("unknown todo returns Err(TodoNotFoundError) and rolls back", async () => {
@@ -68,12 +71,12 @@ describe("todo use cases", () => {
     expect(s.order).toEqual(["rollback"]);
   });
 
-  test("completing twice returns Err(TodoTransitionNotAllowedError); no write, outbox row or broadcast", async () => {
+  test("completing twice returns Err(TodoTransitionNotAllowedError); no write, outbox row or in-process dispatch", async () => {
     const s = setup();
     const created = ok(await s.app.create(adminCtx, { title: "once" }));
     ok(await s.app.complete(adminCtx, { todoId: created.id }));
     s.outbox.mockClear();
-    s.eventBus.mockClear();
+    s.domainBus.mockClear();
     const update = vi.spyOn(s.todoStore, "updateIfStatus");
 
     expect(await s.app.complete(adminCtx, { todoId: created.id })).toMatchObject({
@@ -82,7 +85,7 @@ describe("todo use cases", () => {
     });
     expect(update).not.toHaveBeenCalled();
     expect(s.outbox).not.toHaveBeenCalled();
-    expect(s.eventBus).not.toHaveBeenCalled();
+    expect(s.domainBus).not.toHaveBeenCalled();
     expect(s.order.at(-1)).toBe("rollback");
   });
 
@@ -149,7 +152,7 @@ describe("list query", () => {
 });
 
 describe("todo async flow", () => {
-  test("outbox handler is idempotent: a redelivered job does not notify twice", async () => {
+  test("integration consumer is idempotent: a redelivered job does not notify twice", async () => {
     const { todo: open } = createTodo(ok(parseTodoTitle("x")));
     const { todo: completed } = ok(completeTodo(open));
     const store = createMemoryTodoStore([completed]);
@@ -163,38 +166,33 @@ describe("todo async flow", () => {
     expect(await Promise.all(spy.mock.results.map((r) => r.value))).toEqual([true, false]);
   });
 
-  test("in-process events reach subscribed handlers through millstream only after commit", async () => {
+  test("in-process domain events reach subscribed handlers only after commit", async () => {
     const order: string[] = [];
     const onCreated = vi.fn(() => void order.push(TodoCreatedEvent.name));
     const onCompleted = vi.fn(() => void order.push(TodoCompletedEvent.name));
     const onArchived = vi.fn(() => void order.push(TodoArchivedEvent.name));
 
-    const { bus, close } = createInProcessEventBus([
-      subscribe(TodoCreatedEvent, "todo.created.log", onCreated),
-      subscribe(TodoCompletedEvent, "todo.completed.log", onCompleted),
-      subscribe(TodoArchivedEvent, "todo.archived.log", onArchived),
+    const dispatchInProcess = createInProcessDispatcher([
+      subscribeDomain(TodoCreatedEvent, "todo.created.log", onCreated),
+      subscribeDomain(TodoCompletedEvent, "todo.completed.log", onCompleted),
+      subscribeDomain(TodoArchivedEvent, "todo.archived.log", onArchived),
     ]);
 
     const todoStore = createMemoryTodoStore();
     const todoReader = createMemoryTodoReader(() => todoStore.rows.values());
-    const runInTx = createFakeTxRunner({
-      log: order,
-      durableEventNames: new Set(TODO_OUTBOX_EVENTS),
-      publishInProcess: (events) => bus.publishMany([...events]),
-    });
+    const runInTx = createFakeTxRunner({ log: order, dispatchInProcess });
     const app = createTodoApp({ todoStore, todoReader, runInTx, authPolicy });
 
     const created = ok(await app.create(adminCtx, { title: "events" }));
     ok(await app.complete(adminCtx, { todoId: created.id }));
     ok(await app.archive(adminCtx, { todoId: created.id }));
 
-    expect(order).toEqual(["commit", "todo.created.v1", "commit", "todo.completed.v1", "commit", "todo.archived.v1"]);
+    expect(order).toEqual(["commit", "todo.created", "commit", "todo.completed", "commit", "todo.archived"]);
     expect(onCreated).toHaveBeenCalledWith({ todoId: created.id, title: "events" }, expect.objectContaining({ id: expect.any(String) }));
     expect(onCompleted).toHaveBeenCalledWith({ todoId: created.id, completedAt: expect.any(Date) }, expect.anything());
     expect(onArchived).toHaveBeenCalledWith(
       { todoId: created.id, previousStatus: "completed", archivedAt: expect.any(Date) },
       expect.anything(),
     );
-    await close();
   });
 });

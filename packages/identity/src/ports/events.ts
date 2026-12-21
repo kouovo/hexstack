@@ -1,14 +1,14 @@
-import { subscribe, type EventSubscriptions } from "@app/common/events";
+import { subscribeDomain, type DomainEventSubscription, type IntegrationEventSubscription } from "@app/common/events";
 
 import { createUserRoleChangedLogHandler } from "../app/event-handlers";
 import { UserRoleChangedEvent } from "../domain/user/events/user-role-changed.event";
 
-/** Inbound event port of the identity context. */
-export function createIdentitySubscriptions(): EventSubscriptions {
-  return {
-    inProcess: [subscribe(UserRoleChangedEvent, "identity.user-role-changed.log", createUserRoleChangedLogHandler())],
-    outbox: [],
-  };
+/** In-process reactions to internal identity domain events (post-commit, best-effort). */
+export function createIdentityDomainSubscriptions(): readonly DomainEventSubscription[] {
+  return [subscribeDomain(UserRoleChangedEvent, "identity.user-role-changed.log", createUserRoleChangedLogHandler())];
 }
 
-export const IDENTITY_OUTBOX_EVENTS = [] as const;
+/** Durable outbox consumers of identity integration events (none yet). */
+export function createIdentityIntegrationSubscriptions(): readonly IntegrationEventSubscription[] {
+  return [];
+}

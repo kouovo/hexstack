@@ -1,8 +1,9 @@
+import { defineDomainEvent, type EventPayload } from "@app/common/ddd";
 import { z } from "@app/common/zod";
-import { defineEvent, type EventPayload } from "@millstream/cqrs";
 
-export const UserSignedUpEvent = defineEvent(
-  "user.signed-up.v1",
+/** Internal domain fact emitted when a new user registers. */
+export const UserSignedUpEvent = defineDomainEvent(
+  "user.signed-up",
   z.object({
     userId: z.string(),
     email: z.string(),

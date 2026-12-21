@@ -22,7 +22,7 @@ above with a frozen lockfile and then applies the migrations to a fresh Postgres
 | Contract       | Every procedure: authentication, RBAC, error mapping; permission catalog      | `createAppRouter()` with in-memory stores   | [router.test.ts](../packages/api-contract/src/router.test.ts)                                                                                      |
 | HTTP           | Middleware, cookies, CSRF, REST route, sign-up/sign-in flows                  | `createApp()` with in-memory stores         | [app.test.ts](../apps/api/src/app.test.ts)                                                                                                          |
 | CLI            | Operator commands                                                             | stubbed `CliServices`                       | [user.test.ts](../apps/cli/src/commands/user.test.ts)                                                                                               |
-| Infrastructure | Use-case combinators, tx runner, event bus, outbox relay and workers          | `MemoryPubSub`, injectable subscriber       | [packages/common](../packages/common/src)                                                                                                           |
+| Infrastructure | Use-case combinators, pure SQL tx, outbox relay (PGlite), in-process dispatcher | PGlite `relayOnce()`, stubbed `JobDispatcher` | [packages/common](../packages/common/src)                                                                                                           |
 
 ## Wiring tests
 

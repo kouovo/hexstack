@@ -77,18 +77,17 @@ live in separate subpaths, so importing a port never loads its driver.
 
 | Subpath                                                   | Contents                                                                          |
 | --------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `ddd`                                                     | `DomainError`, `createDomainEvent`, `defineStateMachine`, `generateId`            |
+| `ddd`                                                     | `DomainError`, `defineDomainEvent`, `defineIntegrationEvent`, `defineStateMachine`, `generateId` |
 | `errors`                                                  | Common errors, `PublicErrorMap`, `createPublicErrorCatalog`, `HTTP_STATUS`        |
 | `env`, `env/client`, `logger`, `zod`                      | Validated environment, pino logger, Zod                                           |
 | `context`                                                 | Immutable `CallContext` and `RequestPrincipal` types (`createCallContext`)        |
 | `auth`                                                    | `Permissions`, `PermissionDeclaration`, `composeAuthorizationPolicy`, `requirePrincipal`, `authorize` |
-| `cqrs`                                                    | `TxToken`, `TxOutcome`, `RunInTx`, `createCommand`, `createQuery`, `withAuth`, `withParse` |
+| `cqrs`                                                    | `TxToken`, `RunDbTx`, `TxOutcome`, `RunInTx`, `createCommand`, `createQuery`, `withAuth`, `withParse` |
 | `cqrs/testing`                                            | `createFakeTxRunner` in-memory transaction double                                 |
-| `events`                                                  | Function-based `EventSubscription`, `createInProcessEventBus`, `registerOutboxWorkers` |
-| `events/millstream`                                       | Pure `planOutboxDelivery` + `createMillstreamDomainEventPipeline`                 |
+| `events`                                                  | `createInProcessDispatcher`, Kysely `outbox-store` / `outbox-plan` / `outbox-relay`, `registerIntegrationWorkers`, `withDomainEvents`, `createEventRuntime` |
 | `queue`, `queue/bullmq`                                   | `JobDispatcher`; `createBullMQJobDispatcher`                                      |
 | `redis`                                                   | `createRedisClient`, URL option parsing                                           |
-| `db`, `db/schema`, `db/testing`                           | Kysely, `createTxRunner` + `unwrapKyselyTx`, `appendOutboxEvents`, migrator; Drizzle table helpers; PGlite test DB |
+| `db`, `db/schema`, `db/testing`                           | Kysely, pure `createDbTxRunner` + `unwrapKyselyTx`, migrator; Drizzle table helpers; PGlite test DB |
 | `rpc`                                                     | `rpcQuery` / `rpcMutation` with explicit `RpcContext`, `handleRpcErrors`, `createRpcServer` |
 | `bootstrap`                                               | `createSharedPolicies` and `createInfrastructure`                                 |
 
@@ -99,10 +98,9 @@ live in separate subpaths, so importing a port never loads its driver.
 There is no DI container or global registry. Each process wires dependencies explicitly in plain TypeScript:
 
 - [`apps/api/src/runtime.ts`](../apps/api/src/runtime.ts) calls `createInfrastructure()` → `createSharedPolicies()` →
-  context store/reader/service factories → `mergeEventSubscriptions()` & `createInProcessEventBus()` → `createTxRunner()`
-  → `createTodoApp()` & `createIdentityApp()` → `registerOutboxWorkers()` & `createMillstreamDomainEventPipeline()` →
-  `createApp()`, returning `{ app, startBackground, close }`.
-- [`apps/cli/src/services.ts`](../apps/cli/src/services.ts) lazily constructs the same graph with `enableWorkers: false`
+  context store/reader/service factories → `createEventRuntime()` → `withDomainEvents(createDbTxRunner(db), events)` →
+  `createTodoApp()` & `createIdentityApp()` → `createApp()`, returning `{ app, startBackground, close }`.
+- [`apps/cli/src/services.ts`](../apps/cli/src/services.ts) lazily wires only `identity` with `enableWorkers: false`
   on first command use (so `--help` and `db migrate` do not open Redis) and exposes `close()`.
 - Tests construct isolated in-memory stores, `createFakeTxRunner()`, and `createTodoApp()` / `createIdentityApp()` /
   `createApp()` directly — zero global state, safe for concurrent tests.
@@ -122,8 +120,8 @@ An authenticated `todo.complete` call:
 | 4    | [common rpc/procedure.ts](../packages/common/src/rpc/procedure.ts)                            | Checks `requirePrincipal(context.callContext)` unless `public: true`  |
 | 5    | [todo ports/rpc.ts](../packages/todo/src/ports/rpc.ts)                                        | Calls `app.complete(context.callContext, input)` directly             |
 | 6    | [common cqrs/use-case.ts](../packages/common/src/cqrs/use-case.ts)                            | `withAuth` checks declared permissions; `withParse` builds domain types |
-| 7    | [todo app/use-cases.ts](../packages/todo/src/app/use-cases.ts)                                | Read (`findById`) → Decide (`completeTodo`) → Do (`updateIfStatus`), returning `{ value, events }` |
-| 8    | [common db/tx-runner.ts](../packages/common/src/db/tx-runner.ts)                              | Writes durable events to outbox before commit; broadcasts all events after commit |
+| 7    | [todo app/use-cases.ts](../packages/todo/src/app/use-cases.ts)                                | Read (`findById`) → Decide (`completeTodo`) → Do (`updateIfStatus`), projecting `TodoCompletedIntegrationEvent` |
+| 8    | [common events/transactional.ts](../packages/common/src/events/transactional.ts)              | `withDomainEvents` writes integration events to `outbox_events` before commit and dispatches domain events after commit |
 | 9    | [common rpc/errors.ts](../packages/common/src/rpc/errors.ts)                                  | `reportRpcResult` unwraps `Result`; `handleRpcErrors` projects `Err` through `context.publicErrors` |
 
 ## Design decisions
@@ -131,12 +129,12 @@ An authenticated `todo.complete` call:
 | Decision                                                          | Consequence                                                                                                                              |
 | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | Immutable domain data + pure transition functions                 | Illegal states are unrepresentable (`OpenTodo` has no `completedAt`); time and IDs are explicit inputs; events are return values, not hidden mutable arrays |
-| Explicit `TxToken` + `RunInTx` instead of `AsyncLocalStorage`     | Transactional writes require a `TxToken` at compile time; `DomainEventTracker` and `WeakMap` commit hooks are replaced by one ~50-line `createTxRunner` |
+| Explicit `TxToken` + separated `createDbTxRunner` & `withDomainEvents` | `db/` stays pure SQL transactions; `DomainEvent` goes in-process after commit, `IntegrationEvent` goes to `outbox_events` in the same transaction |
 | Explicit composition roots instead of DI container / Mediator     | Wiring order is compiler-checked; no `reflect-metadata`, no Symbol tokens, no runtime `HandlerNotFoundError`, and trivial test isolation |
 | Explicit `CallContext` threaded from HTTP/CLI into use cases      | `withAuth` and `requirePrincipal` are pure functions; authorization failures return `Result.err(...)` instead of throwing                 |
 | One package per bounded context, layered inside                   | A feature lives in one package; cross-context imports are visible in `package.json`                                                     |
 | Separate read-side readers for queries                            | Queries call `TodoReader` / `UserReader`, selecting only DTO columns with keyset cursor pagination                                       |
-| Pure relay planning (`planOutboxDelivery`)                        | Routing, deterministic job IDs, and unknown-event deferral are unit-testable without Postgres or Redis                                   |
+| Direct Kysely outbox + pure `planOutboxBatch`                     | Zero message-broker framework wrapper; batch `INSERT`, `FOR UPDATE SKIP LOCKED`, unknown events deferred without throwing |
 | Post-commit in-process events                                     | Best-effort handlers cannot roll back a committed write; required side effects use the outbox                                           |
 
 Limits of the template: CQRS does not mean separate databases, domain events do not mean event sourcing. Authorization

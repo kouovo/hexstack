@@ -1,8 +1,9 @@
+import { defineDomainEvent, type EventPayload } from "@app/common/ddd";
 import { z } from "@app/common/zod";
-import { defineEvent, type EventPayload } from "@millstream/cqrs";
 
-export const UserRoleChangedEvent = defineEvent(
-  "user.role-changed.v1",
+/** Internal domain fact emitted when a user's role changes. */
+export const UserRoleChangedEvent = defineDomainEvent(
+  "user.role-changed",
   z.object({
     userId: z.string(),
     previousRole: z.string(),

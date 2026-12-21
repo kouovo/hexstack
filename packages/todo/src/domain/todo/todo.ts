@@ -1,5 +1,4 @@
-import { createDomainEvent } from "@app/common/ddd";
-import type { EventItem } from "@millstream/cqrs";
+import type { DomainEventItem } from "@app/common/ddd";
 import { Result } from "better-result";
 
 import { TodoArchivedEvent } from "./events/todo-archived.event";
@@ -39,7 +38,7 @@ export type Todo = OpenTodo | CompletedTodo | ArchivedTodo;
 
 export type TodoWithEvents<T extends Todo = Todo> = {
   readonly todo: T;
-  readonly events: readonly EventItem[];
+  readonly events: readonly DomainEventItem[];
 };
 
 /** Creates a new open todo and returns it with its TodoCreatedEvent. */
@@ -55,7 +54,7 @@ export function createTodo(title: TodoTitle, options: { readonly id?: TodoId; re
   };
   return {
     todo,
-    events: [createDomainEvent(TodoCreatedEvent, { todoId: id, title })],
+    events: [TodoCreatedEvent.create({ todoId: id, title })],
   };
 }
 
@@ -75,7 +74,7 @@ export function completeTodo(todo: Todo, at = new Date()): Result<TodoWithEvents
   };
   return Result.ok({
     todo: next,
-    events: [createDomainEvent(TodoCompletedEvent, { todoId: todo.id, completedAt: at })],
+    events: [TodoCompletedEvent.create({ todoId: todo.id, completedAt: at })],
   });
 }
 
@@ -96,6 +95,6 @@ export function archiveTodo(todo: Todo, at = new Date()): Result<TodoWithEvents<
   };
   return Result.ok({
     todo: next,
-    events: [createDomainEvent(TodoArchivedEvent, { todoId: todo.id, previousStatus, archivedAt: at })],
+    events: [TodoArchivedEvent.create({ todoId: todo.id, previousStatus, archivedAt: at })],
   });
 }

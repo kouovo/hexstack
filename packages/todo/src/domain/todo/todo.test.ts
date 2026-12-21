@@ -25,7 +25,9 @@ describe("todo domain functions", () => {
     const title = ok(parseTodoTitle("Write the README"));
     const { todo, events } = createTodo(title);
     expect(todo.status).toBe("open");
-    expect(events).toEqual([expect.objectContaining({ event: TodoCreatedEvent, payload: { todoId: todo.id, title: todo.title } })]);
+    expect(events).toEqual([
+      expect.objectContaining({ kind: "domain", name: TodoCreatedEvent.name, payload: { todoId: todo.id, title: todo.title } }),
+    ]);
   });
 
   test("completeTodo moves open -> completed without mutating the input and emits TodoCompletedEvent", () => {
@@ -36,8 +38,8 @@ describe("todo domain functions", () => {
     expect(open.status).toBe("open");
     expect(completed.status).toBe("completed");
     expect(completed.completedAt).toEqual(at);
-    expect(events[0]).toMatchObject({ event: TodoCompletedEvent, payload: { todoId: open.id, completedAt: at } });
-    expect(events[0]!.uuid).toMatch(/^event/);
+    expect(events[0]).toMatchObject({ kind: "domain", name: TodoCompletedEvent.name, payload: { todoId: open.id, completedAt: at } });
+    expect(events[0]!.id).toMatch(/^event/);
   });
 
   test("completing twice returns Err with context", () => {
@@ -62,7 +64,8 @@ describe("todo domain functions", () => {
 
     expect(archived.status).toBe("archived");
     expect(events[0]).toMatchObject({
-      event: TodoArchivedEvent,
+      kind: "domain",
+      name: TodoArchivedEvent.name,
       payload: { todoId: open.id, previousStatus: "completed" },
     });
     expect(errOf(archiveTodo(archived))).toMatchObject({

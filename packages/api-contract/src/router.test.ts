@@ -14,14 +14,7 @@ import {
   parseUserRole,
   signUpUser,
 } from "@app/identity";
-import {
-  createMemoryTodoReader,
-  createMemoryTodoStore,
-  createTodoApp,
-  TODO_OUTBOX_EVENTS,
-  TODO_PUBLIC_ERRORS,
-  todoPermissionDeclaration,
-} from "@app/todo";
+import { createMemoryTodoReader, createMemoryTodoStore, createTodoApp, TODO_PUBLIC_ERRORS, todoPermissionDeclaration } from "@app/todo";
 import { createRouterClient } from "@orpc/server";
 import { Result } from "better-result";
 import { describe, expect, test, vi } from "vitest";
@@ -38,7 +31,7 @@ function setup() {
   const userStore = createMemoryUserStore();
   const userReader = createMemoryUserReader(() => userStore.rows.values());
   const sessionStore = createMemorySessionStore();
-  const runInTx = createFakeTxRunner({ durableEventNames: new Set(TODO_OUTBOX_EVENTS) });
+  const runInTx = createFakeTxRunner();
 
   const todo = createTodoApp({ todoStore, todoReader, runInTx, authPolicy });
   const identity = createIdentityApp({

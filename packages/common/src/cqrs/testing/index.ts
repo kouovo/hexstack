@@ -1,37 +1,41 @@
-import type { EventItem } from "@millstream/cqrs";
 import { Result } from "better-result";
 
+import type { DomainEventItem, IntegrationEventItem } from "../../ddd/events";
 import type { RunInTx, TransactionOptions, TxToken } from "../tx";
 
 export type FakeTxRunnerOptions = {
   readonly log?: string[];
   readonly runs?: (TransactionOptions | undefined)[];
-  readonly durableEventNames?: ReadonlySet<string>;
-  readonly appendOutbox?: (events: readonly EventItem[]) => Promise<unknown> | unknown;
-  readonly publishInProcess?: (events: readonly EventItem[]) => Promise<unknown> | unknown;
+  readonly appendOutbox?: (events: readonly IntegrationEventItem[]) => Promise<unknown> | unknown;
+  readonly dispatchInProcess?: (events: readonly DomainEventItem[]) => Promise<unknown> | unknown;
 };
 
 /**
- * In-memory {@link RunInTx} with the same commit/rollback and outbox/broadcast semantics as the SQL runner.
- * No AsyncLocalStorage: passes a fresh opaque TxToken directly into `work`.
+ * In-memory {@link RunInTx} reproducing the real commit/rollback, outbox append, and post-commit dispatch contract.
  */
 export function createFakeTxRunner(options: FakeTxRunnerOptions = {}): RunInTx {
-  const { log, runs, durableEventNames = new Set<string>(), appendOutbox, publishInProcess } = options;
+  const { log, runs, appendOutbox, dispatchInProcess } = options;
 
   return async (work, txOptions) => {
     runs?.push(txOptions);
     const token = {} as TxToken;
-    let outcome: Result<{ readonly value: any; readonly events?: readonly EventItem[] }, any>;
+    let outcome: Result<
+      {
+        readonly value: any;
+        readonly domainEvents?: readonly DomainEventItem[];
+        readonly integrationEvents?: readonly IntegrationEventItem[];
+      },
+      any
+    >;
     try {
       outcome = await work(token);
       if (Result.isError(outcome)) {
         log?.push("rollback");
         return outcome;
       }
-      const events = outcome.value.events ?? [];
-      const durable = events.filter(({ event }) => durableEventNames.has(event.name));
-      if (durable.length > 0 && appendOutbox) {
-        await appendOutbox(durable);
+      const integrationEvents = outcome.value.integrationEvents ?? [];
+      if (integrationEvents.length > 0 && appendOutbox) {
+        await appendOutbox(integrationEvents);
       }
     } catch (error) {
       log?.push("rollback");
@@ -39,12 +43,12 @@ export function createFakeTxRunner(options: FakeTxRunnerOptions = {}): RunInTx {
     }
 
     log?.push("commit");
-    const events = outcome.value.events ?? [];
-    if (events.length > 0 && publishInProcess) {
+    const domainEvents = outcome.value.domainEvents ?? [];
+    if (domainEvents.length > 0 && dispatchInProcess) {
       try {
-        await publishInProcess(events);
+        await dispatchInProcess(domainEvents);
       } catch {
-        // Best-effort post-commit broadcast: match production semantics.
+        // Best-effort post-commit dispatch: match production semantics.
       }
     }
     return Result.ok(outcome.value.value);

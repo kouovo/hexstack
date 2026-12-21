@@ -16,14 +16,7 @@ import {
   type PasswordHash,
   type RateLimiter,
 } from "@app/identity";
-import {
-  createMemoryTodoReader,
-  createMemoryTodoStore,
-  createTodoApp,
-  TODO_OUTBOX_EVENTS,
-  TODO_PUBLIC_ERRORS,
-  todoPermissionDeclaration,
-} from "@app/todo";
+import { createMemoryTodoReader, createMemoryTodoStore, createTodoApp, TODO_PUBLIC_ERRORS, todoPermissionDeclaration } from "@app/todo";
 import { Result } from "better-result";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -40,7 +33,7 @@ const userStore = createMemoryUserStore();
 const userReader = createMemoryUserReader(() => userStore.rows.values());
 const sessionStore = createMemorySessionStore();
 const consume = vi.fn<RateLimiter["consume"]>(async () => Result.ok(true));
-const runInTx = createFakeTxRunner({ durableEventNames: new Set(TODO_OUTBOX_EVENTS) });
+const runInTx = createFakeTxRunner();
 
 const todo = createTodoApp({ todoStore, todoReader, runInTx, authPolicy });
 const identity = createIdentityApp({

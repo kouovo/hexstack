@@ -13,6 +13,7 @@ import {
   type ChangeTodoStatusError,
   type TodoTransitionNotAllowedError,
 } from "../domain/todo/todo.errors";
+import { projectTodoIntegrationEvents } from "../ports/integration-events";
 import type { TodoReader, TodoStore } from "./ports";
 import type { TodoDTO, TodoPage } from "./todo.dto";
 import { toTodoDTO } from "./todo.mapper";
@@ -78,7 +79,7 @@ export function makeCreateTodo(deps: TodoCommandDeps) {
     const { todo, events } = createTodo(input.title, { at: deps.now() });
     const saved = await deps.runInTx(async (tx) => {
       await deps.todoStore.insert(tx, todo);
-      return Result.ok({ value: todo, events });
+      return Result.ok({ value: todo, domainEvents: events });
     });
     return saved.map(toTodoDTO);
   };
@@ -102,7 +103,11 @@ function makeTransitionTodo(deps: TodoCommandDeps, transition: TodoTransition) {
       if (!updated) {
         return Result.err(new TodoModifiedConcurrentlyError({ todoId, expectedStatus }));
       }
-      return Result.ok({ value: decided.value.todo, events: decided.value.events });
+      return Result.ok({
+        value: decided.value.todo,
+        domainEvents: decided.value.events,
+        integrationEvents: projectTodoIntegrationEvents(decided.value.events),
+      });
     });
     return changed.map(toTodoDTO);
   };

@@ -1,11 +1,11 @@
 import { createInfrastructure, createSharedPolicies } from "@app/common/bootstrap";
-import { createTxRunner } from "@app/common/db";
-import { createInProcessEventBus, mergeEventSubscriptions, outboxEventNames, registerOutboxWorkers } from "@app/common/events";
-import { createMillstreamDomainEventPipeline } from "@app/common/events/millstream";
+import { createDbTxRunner } from "@app/common/db";
+import { createEventRuntime, withDomainEvents } from "@app/common/events";
 import {
   createArgon2PasswordHasher,
   createIdentityApp,
-  createIdentitySubscriptions,
+  createIdentityDomainSubscriptions,
+  createIdentityIntegrationSubscriptions,
   createKyselySessionStore,
   createKyselyUserReader,
   createKyselyUserStore,
@@ -17,7 +17,8 @@ import {
   createKyselyTodoReader,
   createKyselyTodoStore,
   createTodoApp,
-  createTodoSubscriptions,
+  createTodoDomainSubscriptions,
+  createTodoIntegrationSubscriptions,
   TODO_PUBLIC_ERRORS,
   todoPermissionDeclaration,
 } from "@app/todo";
@@ -25,7 +26,7 @@ import {
 import { createApp } from "./app";
 import { startMaintenanceScheduler } from "./maintenance";
 
-/** Explicit composition root for the API process: no DI container, compiler-checked wiring order, deterministic close. */
+/** Explicit composition root for the API process: pure DB tx + cohesive event runtime + deterministic close. */
 export function createApiRuntime() {
   const infra = createInfrastructure({ enableWorkers: true });
 
@@ -43,26 +44,19 @@ export function createApiRuntime() {
   const hasher = createArgon2PasswordHasher();
   const rateLimiter = createRedisRateLimiter(infra.redis);
 
-  // Event subscriptions -> in-process bus + outbox event names -> transactional runner
-  const subscriptions = mergeEventSubscriptions([createIdentitySubscriptions(), createTodoSubscriptions({ todoStore })]);
-  const inProcess = createInProcessEventBus(subscriptions.inProcess);
-  const runInTx = createTxRunner({
+  // Domain events (in-process) + Integration events (SQL outbox -> relay -> BullMQ)
+  const events = createEventRuntime({
     db: infra.db,
-    durableEventNames: outboxEventNames(subscriptions),
-    publishInProcess: (events) => inProcess.bus.publishMany([...events]),
+    queue: infra.queue,
+    domainSubscriptions: [...createIdentityDomainSubscriptions(), ...createTodoDomainSubscriptions()],
+    integrationSubscriptions: [...createIdentityIntegrationSubscriptions(), ...createTodoIntegrationSubscriptions({ todoStore })],
+    enableWorkers: true,
   });
+  const runInTx = withDomainEvents(createDbTxRunner(infra.db), events);
 
   // Application layers
   const todo = createTodoApp({ todoStore, todoReader, runInTx, authPolicy });
   const identity = createIdentityApp({ userStore, userReader, sessionStore, hasher, rateLimiter, runInTx, authPolicy });
-
-  // Workers and outbox relay
-  registerOutboxWorkers(subscriptions.outbox, infra.queue);
-  const domainEvents = createMillstreamDomainEventPipeline({
-    db: infra.db,
-    routes: subscriptions.outbox,
-    dispatcher: infra.queue,
-  });
 
   // HTTP surface
   const app = createApp({ todo, identity, publicErrors });
@@ -71,11 +65,10 @@ export function createApiRuntime() {
     app,
     async startBackground(): Promise<void> {
       await startMaintenanceScheduler(infra.queue, identity.sessions);
-      await domainEvents.start();
+      await events.start();
     },
     async close(): Promise<void> {
-      await domainEvents.close();
-      await inProcess.close();
+      await events.close();
       await infra.close();
     },
   };

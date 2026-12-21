@@ -1,5 +1,4 @@
-import { createDomainEvent } from "@app/common/ddd";
-import type { EventItem } from "@millstream/cqrs";
+import type { DomainEventItem } from "@app/common/ddd";
 
 import { UserRoleChangedEvent } from "./events/user-role-changed.event";
 import { UserSignedUpEvent } from "./events/user-signed-up.event";
@@ -23,7 +22,7 @@ export function signUpUser(
   email: UserEmail,
   passwordHash: PasswordHash,
   options: { readonly id?: UserId; readonly at?: Date } = {},
-): { readonly user: User; readonly events: readonly EventItem[] } {
+): { readonly user: User; readonly events: readonly DomainEventItem[] } {
   const id = options.id ?? generateUserId();
   const at = options.at ?? new Date();
   const user: User = {
@@ -36,7 +35,7 @@ export function signUpUser(
   };
   return {
     user,
-    events: [createDomainEvent(UserSignedUpEvent, { userId: id, email })],
+    events: [UserSignedUpEvent.create({ userId: id, email })],
   };
 }
 
@@ -49,7 +48,7 @@ export function changeUserRole(
   user: User,
   role: UserRole,
   at = new Date(),
-): { readonly user: User; readonly changed: boolean; readonly events: readonly EventItem[] } {
+): { readonly user: User; readonly changed: boolean; readonly events: readonly DomainEventItem[] } {
   if (user.role === role) {
     return { user, changed: false, events: [] };
   }
@@ -57,6 +56,6 @@ export function changeUserRole(
   return {
     user: next,
     changed: true,
-    events: [createDomainEvent(UserRoleChangedEvent, { userId: user.id, previousRole: user.role, role })],
+    events: [UserRoleChangedEvent.create({ userId: user.id, previousRole: user.role, role })],
   };
 }

@@ -5,6 +5,7 @@ import type { TodoArchivedEvent } from "../domain/todo/events/todo-archived.even
 import type { TodoCompletedEvent } from "../domain/todo/events/todo-completed.event";
 import type { TodoCreatedEvent } from "../domain/todo/events/todo-created.event";
 import { parseTodoId } from "../domain/todo/todo-id";
+import type { TodoCompletedIntegrationEvent } from "../ports/integration-events";
 import type { TodoStore } from "./ports";
 
 export function createTodoCreatedLogHandler(): EventHandler<TodoCreatedEvent> {
@@ -28,15 +29,15 @@ export function createTodoArchivedLogHandler(): EventHandler<TodoArchivedEvent> 
   };
 }
 
-/** At-least-once: real side effects (email, webhook...) go after a successful claim, with the same idempotency key. */
+/** At-least-once integration consumer: external side effects go after a successful claim, keyed by meta.id. */
 export function createNotifyTodoCompletedHandler(
   todoStore: Pick<TodoStore, "markCompletionNotified">,
   now: () => Date = () => new Date(),
-): EventHandler<TodoCompletedEvent> {
+): EventHandler<TodoCompletedIntegrationEvent> {
   const logger = createLogger("notify-todo-completed");
   return async ({ todoId }) => {
     const claimed = await todoStore.markCompletionNotified(
-      parseTodoId(todoId).unwrap("Todo event payload must carry a valid todo id"),
+      parseTodoId(todoId).unwrap("Todo integration event payload must carry a valid todo id"),
       now(),
     );
     if (!claimed) {

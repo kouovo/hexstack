@@ -1,15 +1,15 @@
-import { defineEvent } from "@millstream/cqrs";
 import { Result } from "better-result";
 import { expect, test, vi } from "vitest";
 
+import { defineIntegrationEvent } from "../ddd/events";
 import type { JobHandler } from "../queue/queue.port";
 import { z } from "../zod";
-import { registerOutboxWorkers } from "./outbox-workers";
-import { subscribe } from "./subscription";
+import { registerIntegrationWorkers } from "./outbox-workers";
+import { subscribeIntegration } from "./subscription";
 
-const ThingDone = defineEvent("test.thing-done.v1", z.object({ id: z.string(), at: z.coerce.date<Date>() }));
+const ThingDone = defineIntegrationEvent("test.thing-done.v1", z.object({ id: z.string(), at: z.coerce.date<Date>() }));
 
-function setup(...subscriptions: Parameters<typeof registerOutboxWorkers>[0]) {
+function setup(...subscriptions: Parameters<typeof registerIntegrationWorkers>[0]) {
   const workers = new Map<string, JobHandler>();
   const dispatcher = {
     enqueue: vi.fn(),
@@ -18,13 +18,13 @@ function setup(...subscriptions: Parameters<typeof registerOutboxWorkers>[0]) {
     unscheduleRepeat: vi.fn(),
     close: vi.fn(async () => {}),
   };
-  registerOutboxWorkers(subscriptions, dispatcher);
+  registerIntegrationWorkers(subscriptions, dispatcher);
   return { workers };
 }
 
-test("a worker parses the JSON payload with the event schema and passes the event id as meta", async () => {
+test("a worker parses the JSON payload with the integration event schema and passes eventId as meta", async () => {
   const handler = vi.fn();
-  const s = setup(subscribe(ThingDone, "thing.notify", handler));
+  const s = setup(subscribeIntegration(ThingDone, "thing.notify", handler));
   const at = new Date("2024-01-01T00:00:00.000Z");
 
   await expect(
@@ -36,7 +36,7 @@ test("a worker parses the JSON payload with the event schema and passes the even
 
 test("an invalid payload fails the job instead of reaching the handler", async () => {
   const handler = vi.fn();
-  const s = setup(subscribe(ThingDone, "thing.notify", handler));
+  const s = setup(subscribeIntegration(ThingDone, "thing.notify", handler));
 
   await expect(s.workers.get("thing.notify")!({ eventId: "event_1", payload: { id: 1 } })).rejects.toThrow();
   expect(handler).not.toHaveBeenCalled();
@@ -45,8 +45,8 @@ test("an invalid payload fails the job instead of reaching the handler", async (
 test("subscription names are queue names and must be unique", () => {
   expect(() =>
     setup(
-      subscribe(ThingDone, "thing.notify", () => {}),
-      subscribe(ThingDone, "thing.notify", () => {}),
+      subscribeIntegration(ThingDone, "thing.notify", () => {}),
+      subscribeIntegration(ThingDone, "thing.notify", () => {}),
     ),
   ).toThrow("already registered");
 });

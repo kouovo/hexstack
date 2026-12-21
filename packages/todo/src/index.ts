@@ -17,5 +17,6 @@ export * from "./domain/todo/todo-title";
 export * from "./domain/todo/todo.errors";
 export * from "./ports/events";
 export * from "./ports/http";
+export * from "./ports/integration-events";
 export * from "./ports/public-errors";
 export * from "./ports/rpc";

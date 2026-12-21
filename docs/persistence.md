@@ -15,7 +15,7 @@
 | Table definitions        | Drizzle, one `src/adapters/*.schema.ts` per context                                              |
 | Queries                  | Kysely, via explicit `db` (reads) and `unwrapKyselyTx(tx)` (transactional writes)                |
 | Migrations               | drizzle-kit, generated into [apps/api/drizzle/postgres](../apps/api/drizzle/postgres), applied by the CLI |
-| Outbox table             | `millstream_queue_outbox`, owned by millstream, created by a hand-written migration              |
+| Outbox table             | `outbox_events` (migration `0004_outbox_events.sql`), queried directly via Kysely               |
 
 All contexts share one database and one migration history. Each context defines and queries only its own tables.
 

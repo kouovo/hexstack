@@ -119,7 +119,7 @@ test("role changes persist; the CHECK constraint rejects unknown roles at the da
   ok(
     await testDb.runInTx(async (tx) => {
       await userStore.update(tx, promoted);
-      return Result.ok({ value: undefined, events });
+      return Result.ok({ value: undefined, domainEvents: events });
     }),
   );
   const loaded = ok(await testDb.runInTx(async (tx) => Result.ok({ value: await userStore.findById(tx, user.id) })));

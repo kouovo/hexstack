@@ -1,13 +1,13 @@
+import { defineDomainEvent, type EventPayload } from "@app/common/ddd";
 import { z } from "@app/common/zod";
-import { defineEvent, type EventPayload } from "@millstream/cqrs";
 
-export const TodoArchivedEvent = defineEvent(
-  "todo.archived.v1",
+/** Internal domain fact emitted when a todo is archived. */
+export const TodoArchivedEvent = defineDomainEvent(
+  "todo.archived",
   z.object({
     todoId: z.string(),
-    /** Status the todo was archived from ("open" or "completed"). */
     previousStatus: z.string(),
-    archivedAt: z.coerce.date<Date>(),
+    archivedAt: z.date(),
   }),
 );
 export type TodoArchivedEvent = EventPayload<typeof TodoArchivedEvent>;

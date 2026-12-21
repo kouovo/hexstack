@@ -219,18 +219,6 @@ importers:
 
   packages/common:
     dependencies:
-      '@millstream/core':
-        specifier: ^0.5.0
-        version: 0.5.0
-      '@millstream/cqrs':
-        specifier: ^0.5.0
-        version: 0.5.0
-      '@millstream/forwarder':
-        specifier: ^0.5.0
-        version: 0.5.0
-      '@millstream/pg':
-        specifier: ^0.5.0
-        version: 0.5.0(kysely@0.28.18)(postgres@3.4.9)
       '@orpc/server':
         specifier: 1.15.7
         version: 1.15.7(@opentelemetry/api@1.10.0)(crossws@0.4.15(srvx@0.11.22))
@@ -292,9 +280,6 @@ importers:
       '@app/common':
         specifier: workspace:*
         version: link:../common
-      '@millstream/cqrs':
-        specifier: ^0.5.0
-        version: 0.5.0
       better-result:
         specifier: ^3.0.1
         version: 3.0.1
@@ -329,9 +314,6 @@ importers:
       '@app/common':
         specifier: workspace:*
         version: link:../common
-      '@millstream/cqrs':
-        specifier: ^0.5.0
-        version: 0.5.0
       better-result:
         specifier: ^3.0.1
         version: 3.0.1
@@ -1021,28 +1003,9 @@ packages:
     resolution: {integrity: sha512-NoafZstiUFc1epvfizJR8ymzbhr+mFDxBQLb25TK+LD1HBDT0mVFvtaOr0b8RkPeOpVTvORilL2HhGdt3RSgjQ==}
     engines: {node: '>=22'}
 
-  '@millstream/cqrs@0.5.0':
-    resolution: {integrity: sha512-AqcfItdyCH54oxb50KdcunKyr5S4xCIMb4YC2fgsK2cBjME8XTpHqYW3p0l8fZylJku0s0595A/FuOmNrmvH7A==}
-    engines: {node: '>=22'}
-
   '@millstream/forwarder@0.5.0':
     resolution: {integrity: sha512-rdlT4aEu64gx9r5sa9T7CkC/XzU81kDlR5PW/2o86vLLBkHR1MoFoI8hS+PefBUR8mWUUk8lwxEzmw7swtkTfA==}
     engines: {node: '>=22'}
-
-  '@millstream/pg@0.5.0':
-    resolution: {integrity: sha512-/Rm+HNAThYjrLNsn8uEeTYg/3EtsSznIqhqnpBAAZRYXbDpiSI5l/sdemVWLdR4Ucy8i7Uh09msKa/XfWfAyig==}
-    engines: {node: '>=22'}
-    peerDependencies:
-      kysely: '>=0.27.0'
-      pg: ^8.11.0
-      postgres: '>=3.4.0'
-    peerDependenciesMeta:
-      kysely:
-        optional: true
-      pg:
-        optional: true
-      postgres:
-        optional: true
 
   '@msgpackr-extract/msgpackr-extract-darwin-arm64@3.0.4':
     resolution: {integrity: sha512-LCkGo6JDfaBhgST7UpPWgNgLINpcpabaHfyz5OBx75nUYxBsaEPxjnyNjWpeb/xBup/682QnBfRBy2/LvPutZQ==}
@@ -3439,20 +3402,9 @@ snapshots:
 
   '@millstream/core@0.5.0': {}
 
-  '@millstream/cqrs@0.5.0':
-    dependencies:
-      '@millstream/core': 0.5.0
-
   '@millstream/forwarder@0.5.0':
     dependencies:
       '@millstream/core': 0.5.0
-
-  '@millstream/pg@0.5.0(kysely@0.28.18)(postgres@3.4.9)':
-    dependencies:
-      '@millstream/core': 0.5.0
-    optionalDependencies:
-      kysely: 0.28.18
-      postgres: 3.4.9
 
   '@msgpackr-extract/msgpackr-extract-darwin-arm64@3.0.4':
     optional: true

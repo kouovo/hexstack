@@ -45,14 +45,16 @@ Commands return [`TodoDTO`](../packages/todo/src/app/todo.dto.ts); `list` return
 
 ### Events
 
-| Event                | Wire name           | Subscriptions                                                                                       |
-| -------------------- | ------------------- | --------------------------------------------------------------------------------------------------- |
-| `TodoCreatedEvent`   | `todo.created.v1`   | in-process: `todo.created.log`                                                                      |
-| `TodoCompletedEvent` | `todo.completed.v1` | in-process: `todo.completed.log`; outbox: `todo.notify-completed`                                   |
-| `TodoArchivedEvent`  | `todo.archived.v1`  | in-process: `todo.archived.log`                                                                     |
+| Event                           | Kind        | Wire / event name   | Subscriptions                                    |
+| ------------------------------- | ----------- | ------------------- | ------------------------------------------------ |
+| `TodoCreatedEvent`              | domain      | `todo.created`      | in-process: `todo.created.log`                   |
+| `TodoCompletedEvent`            | domain      | `todo.completed`    | in-process: `todo.completed.log`                 |
+| `TodoArchivedEvent`             | domain      | `todo.archived`     | in-process: `todo.archived.log`                  |
+| `TodoCompletedIntegrationEvent` | integration | `todo.completed.v1` | outbox → BullMQ: `todo.notify-completed`         |
 
-Created by [`createTodoSubscriptions`](../packages/todo/src/ports/events.ts). `todo.notify-completed` sets
-`completion_notified_at` once, conditionally, and is the example of an idempotent outbox consumer.
+Internal domain events are translated to versioned integration events by `projectTodoIntegrationEvents` in
+[ports/integration-events.ts](../packages/todo/src/ports/integration-events.ts). Subscriptions are created by
+`createTodoDomainSubscriptions` and `createTodoIntegrationSubscriptions` in [ports/events.ts](../packages/todo/src/ports/events.ts).
 
 ### Ports and adapters
 
@@ -60,7 +62,8 @@ Created by [`createTodoSubscriptions`](../packages/todo/src/ports/events.ts). `t
 | -------- | ------------------------------------------------------------------- | ------------------------------------------------------- |
 | Inbound  | [ports/rpc.ts](../packages/todo/src/ports/rpc.ts)                   | `createTodoRouter(app)`: `create`, `complete`, `archive`, `list` |
 | Inbound  | [ports/http.ts](../packages/todo/src/ports/http.ts)                 | `createListTodosHttpHandler`: REST handler for `GET /todos` |
-| Inbound  | [ports/events.ts](../packages/todo/src/ports/events.ts)             | `createTodoSubscriptions`, `TODO_OUTBOX_EVENTS`         |
+| Inbound  | [ports/events.ts](../packages/todo/src/ports/events.ts)             | `createTodoDomainSubscriptions`, `createTodoIntegrationSubscriptions` |
+| Inbound  | [ports/integration-events.ts](../packages/todo/src/ports/integration-events.ts) | `TodoCompletedIntegrationEvent`, `projectTodoIntegrationEvents` |
 | Inbound  | [ports/public-errors.ts](../packages/todo/src/ports/public-errors.ts) | `TODO_PUBLIC_ERRORS`                                  |
 | Outbound | [app/ports.ts](../packages/todo/src/app/ports.ts)                   | `TodoStore`, `TodoReader`                               |
 | Adapter  | [adapters/todo.store.ts](../packages/todo/src/adapters/todo.store.ts) | `createKyselyTodoStore`, `createMemoryTodoStore`      |

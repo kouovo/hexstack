@@ -36,7 +36,9 @@ describe("user domain functions", () => {
     expect(user.email).toBe("ada@example.com");
     expect(user.role).toBe("member");
     expect(revealPasswordHash(user.passwordHash)).toBe("$argon2id$stub");
-    expect(events).toEqual([expect.objectContaining({ event: UserSignedUpEvent, payload: { userId: user.id, email: "ada@example.com" } })]);
+    expect(events).toEqual([
+      expect.objectContaining({ kind: "domain", name: UserSignedUpEvent.name, payload: { userId: user.id, email: "ada@example.com" } }),
+    ]);
   });
 
   test("changeUserRole emits UserRoleChangedEvent only when the role changes", () => {
@@ -51,7 +53,8 @@ describe("user domain functions", () => {
     expect(user.role).toBe("member"); // immutable
     expect(promoted.events).toEqual([
       expect.objectContaining({
-        event: UserRoleChangedEvent,
+        kind: "domain",
+        name: UserRoleChangedEvent.name,
         payload: { userId: user.id, previousRole: "member", role: "admin" },
       }),
     ]);

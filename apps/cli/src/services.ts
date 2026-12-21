@@ -7,49 +7,39 @@ type LoadedRuntime = {
   close(): Promise<void>;
 };
 
-/** Lazy composition root for the CLI: infrastructure loads on first command use, never for `--help`. */
+/** Lazy composition root for the CLI: wires only what CLI commands need, with no workers or todo adapters. */
 export function createCliServices(): CliServices {
   let runtime: Promise<LoadedRuntime> | undefined;
 
   const load = (): Promise<LoadedRuntime> => {
     runtime ??= (async () => {
-      const [
-        { createInfrastructure, createSharedPolicies },
-        { createTxRunner },
-        { createInProcessEventBus, mergeEventSubscriptions, outboxEventNames },
-        identityPkg,
-        todoPkg,
-      ] = await Promise.all([
-        import("@app/common/bootstrap"),
-        import("@app/common/db"),
-        import("@app/common/events"),
-        import("@app/identity"),
-        import("@app/todo"),
-      ]);
+      const [{ createInfrastructure, createSharedPolicies }, { createDbTxRunner }, { createEventRuntime, withDomainEvents }, identityPkg] =
+        await Promise.all([
+          import("@app/common/bootstrap"),
+          import("@app/common/db"),
+          import("@app/common/events"),
+          import("@app/identity"),
+        ]);
 
       const infra = createInfrastructure({ enableWorkers: false });
       const { authPolicy } = createSharedPolicies({
-        permissions: [identityPkg.identityPermissionDeclaration, todoPkg.todoPermissionDeclaration],
-        publicErrors: [identityPkg.IDENTITY_PUBLIC_ERRORS, todoPkg.TODO_PUBLIC_ERRORS],
+        permissions: [identityPkg.identityPermissionDeclaration],
+        publicErrors: [identityPkg.IDENTITY_PUBLIC_ERRORS],
       });
 
-      const todoStore = todoPkg.createKyselyTodoStore(infra.db);
       const userStore = identityPkg.createKyselyUserStore(infra.db);
       const userReader = identityPkg.createKyselyUserReader(infra.db);
       const sessionStore = identityPkg.createKyselySessionStore(infra.db);
       const hasher = identityPkg.createArgon2PasswordHasher();
       const rateLimiter = identityPkg.createRedisRateLimiter(infra.redis);
 
-      const subscriptions = mergeEventSubscriptions([
-        identityPkg.createIdentitySubscriptions(),
-        todoPkg.createTodoSubscriptions({ todoStore }),
-      ]);
-      const inProcess = createInProcessEventBus(subscriptions.inProcess);
-      const runInTx = createTxRunner({
+      const events = createEventRuntime({
         db: infra.db,
-        durableEventNames: outboxEventNames(subscriptions),
-        publishInProcess: (events) => inProcess.bus.publishMany([...events]),
+        domainSubscriptions: identityPkg.createIdentityDomainSubscriptions(),
+        integrationSubscriptions: [],
+        enableWorkers: false,
       });
+      const runInTx = withDomainEvents(createDbTxRunner(infra.db), events);
 
       const identity = identityPkg.createIdentityApp({
         userStore,
@@ -64,7 +54,7 @@ export function createCliServices(): CliServices {
       return {
         identity,
         async close() {
-          await inProcess.close();
+          await events.close();
           await infra.close();
         },
       };
