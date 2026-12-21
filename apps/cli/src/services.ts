@@ -1,19 +1,75 @@
-import { container, type InjectionToken } from "@app/common/di";
+import type { IdentityApp } from "@app/identity";
 
 import type { CliServices } from "./context";
 
-/** Lazy DI facade for the CLI: services and contexts load on the first `resolve`, not for `--help`. */
+type LoadedRuntime = {
+  readonly identity: IdentityApp;
+  close(): Promise<void>;
+};
+
+/** Lazy composition root for the CLI: wires only what CLI commands need, with no workers or todo adapters. */
 export function createCliServices(): CliServices {
-  let registration: Promise<void> | undefined;
+  let runtime: Promise<LoadedRuntime> | undefined;
+
+  const load = (): Promise<LoadedRuntime> => {
+    runtime ??= (async () => {
+      const [{ createInfrastructure, createSharedPolicies }, { createDbTxRunner }, { createEventRuntime, withDomainEvents }, identityPkg] =
+        await Promise.all([
+          import("@app/common/bootstrap"),
+          import("@app/common/db"),
+          import("@app/common/events"),
+          import("@app/identity"),
+        ]);
+
+      const infra = createInfrastructure({ enableWorkers: false });
+      const { authPolicy } = createSharedPolicies({
+        permissions: [identityPkg.identityPermissionDeclaration],
+        publicErrors: [identityPkg.IDENTITY_PUBLIC_ERRORS],
+      });
+
+      const userStore = identityPkg.createKyselyUserStore(infra.db);
+      const userReader = identityPkg.createKyselyUserReader(infra.db);
+      const sessionStore = identityPkg.createKyselySessionStore(infra.db);
+      const hasher = identityPkg.createArgon2PasswordHasher();
+      const rateLimiter = identityPkg.createRedisRateLimiter(infra.redis);
+
+      const events = createEventRuntime({
+        db: infra.db,
+        domainSubscriptions: identityPkg.createIdentityDomainSubscriptions(),
+        integrationSubscriptions: [],
+        enableWorkers: false,
+      });
+      const runInTx = withDomainEvents(createDbTxRunner(infra.db), events);
+
+      const identity = identityPkg.createIdentityApp({
+        userStore,
+        userReader,
+        sessionStore,
+        hasher,
+        rateLimiter,
+        runInTx,
+        authPolicy,
+      });
+
+      return {
+        identity,
+        async close() {
+          await events.close();
+          await infra.close();
+        },
+      };
+    })();
+    return runtime;
+  };
 
   return {
-    async resolve<T>(token: InjectionToken<T>): Promise<T> {
-      // Loaded on first use, so commands that never resolve a service never load the whole application.
-      registration ??= Promise.all([import("@app/common/bootstrap"), import("./contexts")]).then(([{ registerDI }, { CONTEXTS }]) =>
-        registerDI({ contexts: CONTEXTS, enableWorkers: false }),
-      );
-      await registration;
-      return container.resolve(token);
+    async getIdentityApp() {
+      return (await load()).identity;
+    },
+    async close() {
+      if (!runtime) return;
+      const loaded = await runtime.catch(() => undefined);
+      await loaded?.close();
     },
   };
 }

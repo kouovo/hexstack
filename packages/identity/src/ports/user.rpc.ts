@@ -1,20 +1,19 @@
-import { MEDIATOR, type Mediator } from "@app/common/cqrs";
-import { container } from "@app/common/di";
 import { reportRpcResult, rpcMutation, rpcQuery } from "@app/common/rpc";
 
-import { AssignRoleCommand, assignRoleInput } from "../app/command/assign-role.command";
-import { ListUsersQuery, listUsersInput } from "../app/query/list-users.query";
+import type { IdentityApp } from "../app/create-identity-app";
+import { assignRoleInput, listUsersInput } from "../app/use-cases";
 
-const mediator = () => container.resolve<Mediator>(MEDIATOR);
+/** Inbound oRPC port for user administration; closes over the typed IdentityApp. */
+export function createUserRouter(app: IdentityApp) {
+  return {
+    list: rpcQuery
+      .input(listUsersInput.partial().optional())
+      .handler(async ({ input, context }) => reportRpcResult(await app.listUsers(context.callContext, input ?? {}))),
 
-const list = rpcQuery
-  .meta({ permissions: { user: ["list"] } })
-  .input(listUsersInput.partial().optional())
-  .handler(async ({ input }) => reportRpcResult(await mediator().query(ListUsersQuery, input ?? {})));
+    assignRole: rpcMutation
+      .input(assignRoleInput)
+      .handler(async ({ input, context }) => reportRpcResult(await app.assignRole(context.callContext, input))),
+  };
+}
 
-const assignRole = rpcMutation
-  .meta({ permissions: { user: ["assignRole"] } })
-  .input(assignRoleInput)
-  .handler(async ({ input }) => reportRpcResult(await mediator().execute(AssignRoleCommand, input)));
-
-export const userRouter = { list, assignRole };
+export type UserRouter = ReturnType<typeof createUserRouter>;

@@ -12,7 +12,6 @@
   },
   "dependencies": {
     "@app/common": "workspace:*",
-    "@millstream/cqrs": "^0.5.0",
     "better-result": "^3.0.1",
     "drizzle-orm": "^0.45.2",
     "hono": "^4.13.13",

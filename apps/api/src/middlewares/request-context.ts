@@ -1,4 +1,4 @@
-import { requestContextStorage } from "@app/common/context";
+import { createCallContext, type CallContext } from "@app/common/context";
 import { generateId } from "@app/common/ddd";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context } from "hono";
@@ -18,10 +18,17 @@ function clientAddress(c: Context): string | undefined {
   }
 }
 
-/** Runs every request in a fresh AsyncLocalStorage scope; echoes `x-request-id` or generates one. */
+export type AppEnv = {
+  Variables: {
+    callContext: CallContext;
+  };
+};
+
+/** Attaches an immutable CallContext to Hono's per-request variables; echoes `x-request-id` or generates one. */
 export const requestContext = () =>
-  createMiddleware(async (c, next) => {
+  createMiddleware<AppEnv>(async (c, next) => {
     const requestId = c.req.header(REQUEST_ID_HEADER) ?? generateId("req");
     c.header(REQUEST_ID_HEADER, requestId);
-    await requestContextStorage.run({ requestId, clientAddress: clientAddress(c) }, next);
+    c.set("callContext", createCallContext({ requestId, clientAddress: clientAddress(c) }));
+    await next();
   });

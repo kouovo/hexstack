@@ -3,7 +3,7 @@ import { Result } from "better-result";
 
 import type { DomainError } from "../ddd/domain-error";
 import { HTTP_STATUS } from "../errors/public-error";
-import { resolvePublicErrorCatalog } from "../errors/public-error-catalog";
+import type { PublicErrorCatalog } from "../errors/public-error-catalog";
 import { createLogger } from "../logger";
 
 const logger = createLogger("rpc-errors");
@@ -23,13 +23,12 @@ const RPC_CATEGORY = {
   503: "SERVICE_UNAVAILABLE",
 } as const;
 
-export async function handleRpcErrors<T>(callback: () => Promise<T>): Promise<T> {
+export async function handleRpcErrors<T>(catalog: PublicErrorCatalog, callback: () => Promise<T>): Promise<T> {
   try {
     return await callback();
   } catch (error) {
     // Framework-owned errors retain oRPC's protocol, not an application error-code compatibility path.
     if (error instanceof ORPCError) throw error;
-    const catalog = resolvePublicErrorCatalog();
     if (catalog.isKnown(error)) {
       const { _tag, message, metadata } = catalog.project(error);
       const status = HTTP_STATUS[error.kind];

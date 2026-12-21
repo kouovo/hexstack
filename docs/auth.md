@@ -26,7 +26,7 @@ this template's own.
 
 | Property            | Value                                                                                                  |
 | ------------------- | ------------------------------------------------------------------------------------------------------ |
-| Policy              | 8–100 printable ASCII characters, no leading/trailing space, no composition rules ([`Password`](../packages/identity/src/domain/user/password.value-object.ts)) |
+| Policy              | 8–100 printable ASCII characters, no leading/trailing space, no composition rules ([`password.ts`](../packages/identity/src/domain/user/password.ts)) |
 | Hash                | Argon2id via native `node:crypto.argon2`: 16 MiB, 3 passes, parallelism 1, 16-byte salt, 32-byte tag   |
 | Format              | PHC string; parameters are read back on verify; tags compared in constant time                        |
 | Type boundary       | `PasswordHasher.hash(Password): Promise<PasswordHash>`; a new password cannot be hashed without passing the policy |
@@ -53,14 +53,20 @@ together with the parameters.
 A cookie set by sign-in or sign-out in the same response takes precedence over a pending sliding refresh.
 Identity-dependent responses carry `Cache-Control: no-store`.
 
-Code: [SessionService](../packages/identity/src/app/session.service.ts),
-[session-cookie.ts](../packages/identity/src/ports/session-cookie.ts), [authenticate()](../packages/identity/src/ports/http.ts).
+Code: [session.service.ts](../packages/identity/src/app/session.service.ts),
+[session-cookie.ts](../packages/identity/src/ports/session-cookie.ts), [createAuthenticateMiddleware](../packages/identity/src/ports/http.ts).
 
 ## Authorization
 
-Permissions are `resource → actions`. The catalog and the role table are in
-[identity's permissions.ts](../packages/identity/src/domain/rbac/permissions.ts), the only place that grants
-permissions:
+Permissions are `resource → actions`. Each bounded context declares the resources it owns and which roles get which
+actions; `createSharedPolicies()` composes every context's declaration into one `AuthorizationPolicy` at startup and
+rejects duplicate resources, unknown actions and unknown roles:
+
+- [identity's permissions.ts](../packages/identity/src/domain/rbac/permissions.ts) declares the role names and the
+  `user` resource.
+- [todo's permissions.ts](../packages/todo/src/domain/todo/permissions.ts) declares the `todo` resource.
+
+Effective permissions per role:
 
 | Role                 | `todo`                          | `user`             |
 | -------------------- | ------------------------------- | ------------------ |
@@ -72,17 +78,21 @@ Checking is context-independent ([`@app/common/auth`](../packages/common/src/aut
 
 | Function / port                 | Behavior                                                                                 |
 | ------------------------------- | ---------------------------------------------------------------------------------------- |
-| `currentPrincipal()`            | `Result` with the request's principal; `Err(UnauthorizedError)` (401) when anonymous |
-| `authorize(required?)`          | `currentPrincipal()` plus the permission check; `Err(ForbiddenError)` (403) when lacking |
-| `AuthorizationPolicy` port      | `roleHasPermissions(role, required)`; implemented by identity's `RoleAuthorizationPolicy` |
+| `requirePrincipal(ctx)`         | `Result` with `ctx.principal`; `Err(UnauthorizedError)` (401) when anonymous             |
+| `authorize(policy, ctx, req)`   | `requirePrincipal(ctx)` plus the permission check; an undeclared requirement is denied (403); `Err(ForbiddenError)` when lacking |
+| `AuthorizationPolicy`           | `roleHasPermissions(role, required)` and `effectivePermissions(role)`, composed by `createSharedPolicies()` |
 
-- RPC procedures call `authorize(meta.permissions)` unless `public: true` ([procedure.ts](../packages/common/src/rpc/procedure.ts)) and report an `Err` through `reportRpcResult`.
-  Public procedures: `ping`, `auth.signUp`, `auth.signIn`, `auth.me`.
+- Every `createCommand` / `createQuery` declares its access with `{ permissions: { … } }` or `{ public: true }`; an empty
+  `permissions` object means "any signed-in role". `withAuth` enforces it in the application layer before input parsing
+  or handler execution and returns `Err(UnauthorizedError | ForbiddenError)`.
+  Public use cases: `auth.sign-up`, `auth.sign-in`.
+- RPC procedures only decide whether a caller must be signed in (`public: true` opts out). They do not check
+  permissions, so REST routes, the CLI and other entry points hitting the same use case get the same rule.
 - Every listed permission is required. Unknown roles have no permissions.
-- A contract test ([router.test.ts](../packages/api-contract/src/router.test.ts)) fails if a procedure requires a
-  permission that the catalog does not declare.
+- A contract test ([router.test.ts](../packages/api-contract/src/router.test.ts)) fails if a bound use case has no
+  auth declaration or requires a permission that no context declares.
 - `user.list` and `user.assignRole` are admin-only. An admin may demote any admin, including the last one; recover with
-  `pnpm cli user role <email> admin`.
+  `pnpm cli user role <email> admin`. The CLI runs as a local operator principal so the application-layer check still runs.
 - Todos are shared by all accounts. RBAC is not ownership or tenant isolation; add those to the use cases and
   repositories that need them.
 - Role changes are logged by a best-effort in-process handler. That is not a durable security audit trail.

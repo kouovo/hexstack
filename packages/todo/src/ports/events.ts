@@ -1,20 +1,38 @@
-import type { EventSubscriptions } from "@app/common/events";
-import { subscribe } from "@app/common/events";
+import { subscribeDomain, subscribeIntegration, type DomainEventSubscription, type IntegrationEventSubscription } from "@app/common/events";
 
-import { NotifyTodoCompletedEventHandler } from "../app/event/notify-todo-completed-event.handler";
-import { TodoArchivedLogEventHandler } from "../app/event/todo-archived-log-event.handler";
-import { TodoCompletedLogEventHandler } from "../app/event/todo-completed-log-event.handler";
-import { TodoCreatedLogEventHandler } from "../app/event/todo-created-log-event.handler";
+import {
+  createNotifyTodoCompletedHandler,
+  createTodoArchivedLogHandler,
+  createTodoCompletedLogHandler,
+  createTodoCreatedLogHandler,
+} from "../app/event-handlers";
+import type { TodoStore } from "../app/ports";
 import { TodoArchivedEvent } from "../domain/todo/events/todo-archived.event";
 import { TodoCompletedEvent } from "../domain/todo/events/todo-completed.event";
 import { TodoCreatedEvent } from "../domain/todo/events/todo-created.event";
+import { TodoCompletedIntegrationEvent } from "./integration-events";
 
-/** Inbound event port of the todo context: which handler reacts to which event, and how it is delivered. */
-export const TODO_SUBSCRIPTIONS = {
-  inProcess: [
-    subscribe(TodoCreatedEvent, "todo.created.log", TodoCreatedLogEventHandler),
-    subscribe(TodoCompletedEvent, "todo.completed.log", TodoCompletedLogEventHandler),
-    subscribe(TodoArchivedEvent, "todo.archived.log", TodoArchivedLogEventHandler),
-  ],
-  outbox: [subscribe(TodoCompletedEvent, "todo.notify-completed", NotifyTodoCompletedEventHandler)],
-} satisfies EventSubscriptions;
+export type TodoIntegrationSubscriptionDeps = {
+  readonly todoStore: Pick<TodoStore, "markCompletionNotified">;
+  readonly now?: () => Date;
+};
+
+/** In-process reactions to internal todo domain events (post-commit, best-effort). */
+export function createTodoDomainSubscriptions(): readonly DomainEventSubscription[] {
+  return [
+    subscribeDomain(TodoCreatedEvent, "todo.created.log", createTodoCreatedLogHandler()),
+    subscribeDomain(TodoCompletedEvent, "todo.completed.log", createTodoCompletedLogHandler()),
+    subscribeDomain(TodoArchivedEvent, "todo.archived.log", createTodoArchivedLogHandler()),
+  ];
+}
+
+/** Durable outbox consumers of versioned todo integration events (at-least-once via BullMQ). */
+export function createTodoIntegrationSubscriptions(deps: TodoIntegrationSubscriptionDeps): readonly IntegrationEventSubscription[] {
+  return [
+    subscribeIntegration(
+      TodoCompletedIntegrationEvent,
+      "todo.notify-completed",
+      createNotifyTodoCompletedHandler(deps.todoStore, deps.now),
+    ),
+  ];
+}

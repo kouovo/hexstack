@@ -1,26 +1,25 @@
 import type { Result } from "better-result";
 
 import type { DomainError } from "../ddd/domain-error";
-import { inject } from "../di";
 
 export type JobHandler = (payload: unknown) => Promise<Result<void, DomainError>>;
 
 export interface RegisterJobOptions {
-  concurrency?: number;
+  readonly concurrency?: number;
 }
 
 export interface EnqueueOptions {
-  jobId?: string;
+  readonly jobId?: string;
   /** Delay before the job becomes available, in milliseconds. */
-  delayMs?: number;
+  readonly delayMs?: number;
   /** Debounce window: jobs with the same `id` are collapsed and the window extends on each enqueue. */
-  debounce?: {
-    id: string;
-    ttlMs: number;
+  readonly debounce?: {
+    readonly id: string;
+    readonly ttlMs: number;
   };
-  attempts?: number;
+  readonly attempts?: number;
   /** Exponential backoff base delay, in milliseconds. */
-  backoffDelayMs?: number;
+  readonly backoffDelayMs?: number;
 }
 
 export interface JobDispatcher {
@@ -29,7 +28,5 @@ export interface JobDispatcher {
   scheduleRepeat(name: string, intervalMs: number): Promise<void>;
   /** Removes a schedule created by scheduleRepeat (e.g. a retired tick). No-op when absent. */
   unscheduleRepeat(name: string): Promise<void>;
+  close(): Promise<void>;
 }
-
-export const JOB_DISPATCHER = Symbol.for("JOB_DISPATCHER");
-export const injectJobDispatcher = () => inject(JOB_DISPATCHER);

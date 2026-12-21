@@ -1,4 +1,4 @@
-import { HTTP_STATUS, PublicErrorCatalog } from "@app/common/errors";
+import { createPublicErrorCatalog, HTTP_STATUS } from "@app/common/errors";
 import { expect, test } from "vitest";
 
 import {
@@ -9,7 +9,7 @@ import {
 } from "../domain/todo/todo.errors";
 import { TODO_PUBLIC_ERRORS } from "./public-errors";
 
-const catalog = new PublicErrorCatalog([TODO_PUBLIC_ERRORS]);
+const catalog = createPublicErrorCatalog([TODO_PUBLIC_ERRORS]);
 const toPublicError = (error: Parameters<typeof catalog.project>[0]) => catalog.project(error);
 
 const variants: ChangeTodoStatusError[] = [

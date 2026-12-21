@@ -1,12 +1,18 @@
-import type { TodoStatusValue } from "../domain/todo/todo-status.value-object";
+import type { TodoStatus } from "../domain/todo/todo-status";
 
 /** Public shape of a todo; timestamps are ISO strings and no domain objects leak out. */
 export interface TodoDTO {
-  id: string;
-  title: string;
-  status: TodoStatusValue;
-  completedAt: string | null;
-  completionNotifiedAt: string | null;
-  createdAt: string;
-  updatedAt: string;
+  readonly id: string;
+  readonly title: string;
+  readonly status: TodoStatus;
+  readonly completedAt: string | null;
+  readonly completionNotifiedAt: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+/** One keyset page of todos; `nextCursor` is null on the last page. */
+export interface TodoPage {
+  readonly todos: TodoDTO[];
+  readonly nextCursor: string | null;
 }

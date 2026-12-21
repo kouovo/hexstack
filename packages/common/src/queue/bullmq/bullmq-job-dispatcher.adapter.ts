@@ -1,7 +1,6 @@
 import { Result } from "better-result";
 import { type ConnectionOptions, type JobsOptions, Queue, UnrecoverableError, Worker } from "bullmq";
 
-import { singleton } from "../../di";
 import { createLogger } from "../../logger";
 import type { RedisOptions } from "../../redis/client";
 import type { EnqueueOptions, JobDispatcher, JobHandler, RegisterJobOptions } from "../queue.port";
@@ -12,103 +11,117 @@ const jobRetentionOptions = {
   removeOnFail: { count: 5_000 },
 } satisfies JobsOptions;
 
-@singleton()
-export class BullMQJobDispatcher implements JobDispatcher {
-  private readonly logger = createLogger(BullMQJobDispatcher.name);
-  private readonly queues = new Map<string, Queue>();
-  private readonly workers = new Map<string, Worker>();
+export type BullMQDispatcherOptions = {
+  readonly workersEnabled?: boolean;
+};
 
-  constructor(
-    private readonly connection: RedisOptions,
-    private readonly workersEnabled = true,
-  ) {}
-
-  async enqueue(name: string, payload: unknown, opts?: EnqueueOptions): Promise<void> {
-    const jobOptions: JobsOptions | undefined = opts
+/** Pure mapping from port options to BullMQ JobsOptions. */
+function buildJobOptions(opts?: EnqueueOptions): JobsOptions {
+  if (!opts) return jobRetentionOptions;
+  return {
+    jobId: toBullmqJobId(opts.jobId),
+    delay: opts.delayMs,
+    deduplication: opts.debounce
       ? {
-          jobId: toBullmqJobId(opts.jobId),
-          delay: opts.delayMs,
-          deduplication: opts.debounce
-            ? {
-                id: opts.debounce.id,
-                ttl: opts.debounce.ttlMs,
-                extend: true,
-                replace: true,
-              }
-            : undefined,
-          attempts: opts.attempts,
-          backoff: opts.backoffDelayMs
-            ? {
-                type: "exponential",
-                delay: opts.backoffDelayMs,
-              }
-            : undefined,
-          ...jobRetentionOptions,
+          id: opts.debounce.id,
+          ttl: opts.debounce.ttlMs,
+          extend: true,
+          replace: true,
         }
-      : jobRetentionOptions;
-    await this.getQueue(name).add(name, payload, jobOptions);
-  }
-
-  registerJob(name: string, handler: JobHandler, opts?: RegisterJobOptions): void {
-    if (!this.workersEnabled) return;
-    if (this.workers.has(name)) {
-      throw new Error(`worker already registered for "${name}"`);
-    }
-    const worker = new Worker(
-      name,
-      async (job) => {
-        const outcome = await handler(job.data);
-        if (Result.isError(outcome)) {
-          const error = outcome.error;
-          if (!error.retryable) {
-            const failure = new UnrecoverableError(error.message);
-            failure.cause = error;
-            throw failure;
-          }
-          throw error;
+      : undefined,
+    attempts: opts.attempts,
+    backoff: opts.backoffDelayMs
+      ? {
+          type: "exponential",
+          delay: opts.backoffDelayMs,
         }
-      },
-      {
-        connection: this.connection as unknown as ConnectionOptions,
-        concurrency: opts?.concurrency ?? 1,
-      },
-    );
-    worker.on("failed", (job, err) => {
-      this.logger.error({ err, name, jobId: job?.id, attemptsMade: job?.attemptsMade }, "bullmq job failed");
-    });
-    worker.on("error", (err) => {
-      this.logger.error({ err, name }, "bullmq worker error");
-    });
-    this.workers.set(name, worker);
-  }
+      : undefined,
+    ...jobRetentionOptions,
+  };
+}
 
-  async scheduleRepeat(name: string, intervalMs: number): Promise<void> {
-    await this.getQueue(name).upsertJobScheduler(
-      name,
-      { every: intervalMs },
-      {
-        name,
-        data: {},
-        opts: jobRetentionOptions,
-      },
-    );
-    this.logger.debug({ name, intervalMs }, "bullmq repeat job scheduled");
-  }
+/** Closure-based BullMQ dispatcher with explicit worker/queue teardown via `close()`. */
+export function createBullMQJobDispatcher(
+  connection: RedisOptions,
+  { workersEnabled = true }: BullMQDispatcherOptions = {},
+): JobDispatcher {
+  const logger = createLogger("BullMQJobDispatcher");
+  const queues = new Map<string, Queue>();
+  const workers = new Map<string, Worker>();
 
-  async unscheduleRepeat(name: string): Promise<void> {
-    await this.getQueue(name).removeJobScheduler(name);
-  }
-
-  private getQueue(name: string): Queue {
-    let queue = this.queues.get(name);
+  const getQueue = (name: string): Queue => {
+    let queue = queues.get(name);
     if (!queue) {
       queue = new Queue(name, {
         // Producers must fail when Redis is unavailable instead of buffering indefinitely.
         // In particular, the outbox relay holds database row locks until enqueue settles.
-        connection: { ...this.connection, enableOfflineQueue: false, maxRetriesPerRequest: 1 } as unknown as ConnectionOptions,
+        connection: { ...connection, enableOfflineQueue: false, maxRetriesPerRequest: 1 } as unknown as ConnectionOptions,
       });
-      this.queues.set(name, queue);
+      queues.set(name, queue);
     }
     return queue;
-  }
+  };
+
+  return {
+    async enqueue(name: string, payload: unknown, opts?: EnqueueOptions): Promise<void> {
+      await getQueue(name).add(name, payload, buildJobOptions(opts));
+    },
+
+    registerJob(name: string, handler: JobHandler, opts?: RegisterJobOptions): void {
+      if (!workersEnabled) return;
+      if (workers.has(name)) {
+        throw new Error(`worker already registered for "${name}"`);
+      }
+      const worker = new Worker(
+        name,
+        async (job) => {
+          const outcome = await handler(job.data);
+          if (Result.isError(outcome)) {
+            const error = outcome.error;
+            if (!error.retryable) {
+              const failure = new UnrecoverableError(error.message);
+              failure.cause = error;
+              throw failure;
+            }
+            throw error;
+          }
+        },
+        {
+          connection: connection as unknown as ConnectionOptions,
+          concurrency: opts?.concurrency ?? 1,
+        },
+      );
+      worker.on("failed", (job, err) => {
+        logger.error({ err, name, jobId: job?.id, attemptsMade: job?.attemptsMade }, "bullmq job failed");
+      });
+      worker.on("error", (err) => {
+        logger.error({ err, name }, "bullmq worker error");
+      });
+      workers.set(name, worker);
+    },
+
+    async scheduleRepeat(name: string, intervalMs: number): Promise<void> {
+      await getQueue(name).upsertJobScheduler(
+        name,
+        { every: intervalMs },
+        {
+          name,
+          data: {},
+          opts: jobRetentionOptions,
+        },
+      );
+      logger.debug({ name, intervalMs }, "bullmq repeat job scheduled");
+    },
+
+    async unscheduleRepeat(name: string): Promise<void> {
+      await getQueue(name).removeJobScheduler(name);
+    },
+
+    async close(): Promise<void> {
+      await Promise.all([...workers.values()].map((worker) => worker.close()));
+      await Promise.all([...queues.values()].map((queue) => queue.close()));
+      workers.clear();
+      queues.clear();
+    },
+  };
 }

@@ -1,32 +1,27 @@
-import { MEDIATOR, type Mediator } from "@app/common/cqrs";
-import { container } from "@app/common/di";
 import { reportRpcResult, rpcMutation, rpcQuery } from "@app/common/rpc";
 
-import { ArchiveTodoCommand, archiveTodoInput } from "../app/command/archive-todo.command";
-import { CompleteTodoCommand, completeTodoInput } from "../app/command/complete-todo.command";
-import { CreateTodoCommand, createTodoInput } from "../app/command/create-todo.command";
-import { ListTodosQuery, listTodosInput } from "../app/query/list-todos.query";
+import type { TodoApp } from "../app/create-todo-app";
+import { archiveTodoInput, completeTodoInput, createTodoInput, listTodosInput } from "../app/use-cases";
 
-const mediator = () => container.resolve<Mediator>(MEDIATOR);
+/** Inbound oRPC port for the todo context; closes over the typed TodoApp instead of a DI container. */
+export function createTodoRouter(app: TodoApp) {
+  return {
+    create: rpcMutation
+      .input(createTodoInput)
+      .handler(async ({ input, context }) => reportRpcResult(await app.create(context.callContext, input))),
 
-const create = rpcMutation
-  .meta({ permissions: { todo: ["create"] } })
-  .input(createTodoInput)
-  .handler(async ({ input }) => reportRpcResult(await mediator().execute(CreateTodoCommand, input)));
+    complete: rpcMutation
+      .input(completeTodoInput)
+      .handler(async ({ input, context }) => reportRpcResult(await app.complete(context.callContext, input))),
 
-const complete = rpcMutation
-  .meta({ permissions: { todo: ["complete"] } })
-  .input(completeTodoInput)
-  .handler(async ({ input }) => reportRpcResult(await mediator().execute(CompleteTodoCommand, input)));
+    archive: rpcMutation
+      .input(archiveTodoInput)
+      .handler(async ({ input, context }) => reportRpcResult(await app.archive(context.callContext, input))),
 
-const archive = rpcMutation
-  .meta({ permissions: { todo: ["archive"] } })
-  .input(archiveTodoInput)
-  .handler(async ({ input }) => reportRpcResult(await mediator().execute(ArchiveTodoCommand, input)));
+    list: rpcQuery
+      .input(listTodosInput.partial().optional())
+      .handler(async ({ input, context }) => reportRpcResult(await app.list(context.callContext, input ?? {}))),
+  };
+}
 
-const list = rpcQuery
-  .meta({ permissions: { todo: ["read"] } })
-  .input(listTodosInput.partial().optional())
-  .handler(async ({ input }) => reportRpcResult(await mediator().query(ListTodosQuery, input ?? {})));
-
-export const todoRouter = { create, complete, archive, list };
+export type TodoRouter = ReturnType<typeof createTodoRouter>;

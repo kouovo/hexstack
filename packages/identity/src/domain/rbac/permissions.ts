@@ -1,41 +1,21 @@
-import type { Permissions as RequiredPermissions } from "@app/common/auth";
+import type { PermissionDeclaration } from "@app/common/auth";
 import { z } from "@app/common/zod";
 
-/**
- * Every resource and action of every bounded context. Contexts name their own resources in procedure meta; this table
- * is the only place that grants them. Add a resource per bounded context; tsc keeps every role map valid.
- */
-export const statements = {
-  todo: ["create", "read", "complete", "archive"],
-  user: ["list", "assignRole"],
-} as const;
+/** Role names known to the identity context; other contexts grant permissions to these roles. */
+export const roles = ["admin", "member", "viewer"] as const;
 
-export type PermissionStatements = typeof statements;
-export type PermissionResource = keyof PermissionStatements;
-export type Permissions = { [R in PermissionResource]?: readonly PermissionStatements[R][number][] };
-
-export const roleSchema = z.enum(["admin", "member", "viewer"]);
+export const roleSchema = z.enum(roles);
 export type RoleValue = z.infer<typeof roleSchema>;
 
-/** The only place that decides who may do what. */
-export const rolePermissions = {
-  admin: {
-    todo: ["create", "read", "complete", "archive"],
+/** The identity context's own resource; every other context declares its own in its package. */
+export const identityPermissionDeclaration = {
+  roles,
+  statements: {
     user: ["list", "assignRole"],
   },
-  member: {
-    todo: ["create", "read", "complete"],
+  grants: {
+    admin: {
+      user: ["list", "assignRole"],
+    },
   },
-  viewer: {
-    todo: ["read"],
-  },
-} as const satisfies Record<RoleValue, Permissions>;
-
-/** Every permission in `required` must be granted to the parsed role. */
-export function roleHasPermissions(role: RoleValue, required: RequiredPermissions): boolean {
-  const granted: Permissions = rolePermissions[role];
-  return Object.entries(required).every(([resource, actions]) => {
-    const allowed = (granted[resource as PermissionResource] ?? []) as readonly string[];
-    return (actions ?? []).every((action) => allowed.includes(action));
-  });
-}
+} as const satisfies PermissionDeclaration;

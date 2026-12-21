@@ -1,12 +1,10 @@
-import { parseEvent } from "@millstream/cqrs";
 import { Result } from "better-result";
 
 import type { JobDispatcher } from "../queue/queue.port";
 import { z } from "../zod";
-import type { EventHandler, EventSubscription } from "./subscription";
-import type { ResolveHandler } from "./subscription-handler";
+import { indexSubscriptions, type IntegrationEventSubscription } from "./subscription";
 
-/** What the relay enqueues per (event, subscription): the raw event payload plus what becomes `EventMeta`. */
+/** What the relay enqueues per (integration event, subscription): the raw JSON payload plus EventMeta fields. */
 export const outboxJobDataSchema = z.object({
   eventId: z.string(),
   correlationId: z.string().optional(),
@@ -15,20 +13,15 @@ export const outboxJobDataSchema = z.object({
 
 export type OutboxJobData = z.infer<typeof outboxJobDataSchema>;
 
-/** One BullMQ worker per subscription, on the queue named after it. The payload is parsed with the event's schema. */
-export function registerOutboxWorkers(
-  subscriptions: readonly EventSubscription[],
-  dispatcher: JobDispatcher,
-  resolve: ResolveHandler,
-): void {
-  const names = new Set<string>();
+/** One BullMQ worker per integration subscription, on the queue named after it. Payload is parsed with the event schema. */
+export function registerIntegrationWorkers(subscriptions: readonly IntegrationEventSubscription[], dispatcher: JobDispatcher): void {
+  // Validates unique queue names up front.
+  indexSubscriptions(subscriptions, "Integration event");
   for (const { event, name, handler } of subscriptions) {
-    if (names.has(name)) throw new Error(`Outbox subscription already registered: ${name}`);
-    names.add(name);
-    const instance = resolve<EventHandler<unknown>>(handler);
     dispatcher.registerJob(name, async (data) => {
       const { eventId, correlationId, payload } = outboxJobDataSchema.parse(data);
-      await instance.handle(await parseEvent(event, payload), { id: eventId, correlationId });
+      const parsed = event.schema.parse(payload);
+      await handler(parsed, { id: eventId, correlationId });
       return Result.ok();
     });
   }

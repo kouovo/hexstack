@@ -1,60 +1,56 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-
 import { Result } from "better-result";
 
-import type { z } from "../../zod";
-import type { ApplicationTransactionOptions, ApplicationTransactionPort, TransactionHook, TransactionHooks } from "../transaction.port";
+import type { DomainEventItem, IntegrationEventItem } from "../../ddd/events";
+import type { RunInTx, TransactionOptions, TxToken } from "../tx";
+
+export type FakeTxRunnerOptions = {
+  readonly log?: string[];
+  readonly runs?: (TransactionOptions | undefined)[];
+  readonly appendOutbox?: (events: readonly IntegrationEventItem[]) => Promise<unknown> | unknown;
+  readonly dispatchInProcess?: (events: readonly DomainEventItem[]) => Promise<unknown> | unknown;
+};
 
 /**
- * In-memory {@link ApplicationTransactionPort} with the real hook semantics: a nested `run` joins the outer one,
- * before-commit hooks run inside it (a throw rolls back), after-commit hooks run after "commit" and never throw.
- * `log` records "commit" / "rollback" of each outermost run.
+ * In-memory {@link RunInTx} reproducing the real commit/rollback, outbox append, and post-commit dispatch contract.
  */
-export class FakeApplicationTransaction implements ApplicationTransactionPort {
-  readonly runs: (ApplicationTransactionOptions | undefined)[] = [];
-  private readonly active = new AsyncLocalStorage<TransactionHooks>();
+export function createFakeTxRunner(options: FakeTxRunnerOptions = {}): RunInTx {
+  const { log, runs, appendOutbox, dispatchInProcess } = options;
 
-  constructor(readonly log: string[] = []) {}
-
-  async run<T, E>(callback: () => Promise<Result<T, E>>, options?: ApplicationTransactionOptions): Promise<Result<T, E>> {
-    if (this.active.getStore()) return callback();
-    this.runs.push(options);
-    const before: TransactionHook[] = [];
-    const after: TransactionHook[] = [];
-    const hooks: TransactionHooks = { beforeCommit: (hook) => void before.push(hook), afterCommit: (hook) => void after.push(hook) };
-    let result: Result<T, E>;
+  return async (work, txOptions) => {
+    runs?.push(txOptions);
+    const token = {} as TxToken;
+    let outcome: Result<
+      {
+        readonly value: any;
+        readonly domainEvents?: readonly DomainEventItem[];
+        readonly integrationEvents?: readonly IntegrationEventItem[];
+      },
+      any
+    >;
     try {
-      result = await this.active.run(hooks, async () => {
-        const outcome = await callback();
-        if (Result.isError(outcome)) return outcome;
-        for (let hook = before.shift(); hook; hook = before.shift()) await hook();
+      outcome = await work(token);
+      if (Result.isError(outcome)) {
+        log?.push("rollback");
         return outcome;
-      });
+      }
+      const integrationEvents = outcome.value.integrationEvents ?? [];
+      if (integrationEvents.length > 0 && appendOutbox) {
+        await appendOutbox(integrationEvents);
+      }
     } catch (error) {
-      this.log.push("rollback");
+      log?.push("rollback");
       throw error;
     }
-    if (Result.isError(result)) {
-      this.log.push("rollback");
-      return result;
+
+    log?.push("commit");
+    const domainEvents = outcome.value.domainEvents ?? [];
+    if (domainEvents.length > 0 && dispatchInProcess) {
+      try {
+        await dispatchInProcess(domainEvents);
+      } catch {
+        // Best-effort post-commit dispatch: match production semantics.
+      }
     }
-    this.log.push("commit");
-    for (const hook of after)
-      await Promise.resolve()
-        .then(hook)
-        .catch(() => undefined);
-    return result;
-  }
-
-  current(): TransactionHooks | undefined {
-    return this.active.getStore();
-  }
+    return Result.ok(outcome.value.value);
+  };
 }
-
-/**
- * Wraps a command handler for tests the way the mediator calls it: the command schema validates and parses
- * the raw input before the handler sees the typed payload.
- */
-export const parsedHandler = <S extends z.ZodType, R>(schema: S, run: (payload: z.output<S>) => Promise<R>) => ({
-  execute: async (input: z.input<S>): Promise<R> => run(schema.parse(input)),
-});

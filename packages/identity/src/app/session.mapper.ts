@@ -1,22 +1,32 @@
-import type { SessionRecord } from "../adapters/session.repository";
-import { SessionEntity, SessionId } from "../domain/session/session.entity";
-import { UserId } from "../domain/user/user-id.value-object";
+import { asSessionId, type Session } from "../domain/session/session";
+import { asUserId } from "../domain/user/user-id";
 
-export function toSessionEntity(record: SessionRecord): SessionEntity {
-  return SessionEntity.rehydrate({
-    id: SessionId.rehydrate(record.id),
-    userId: UserId.rehydrate(record.user_id),
-    secretHash: record.secret_hash,
-    expiresAt: new Date(record.expires_at),
-    refreshedAt: new Date(record.refreshed_at),
-    createdAt: new Date(record.created_at),
-  });
+export interface SessionRecord {
+  readonly id: string;
+  readonly user_id: string;
+  readonly secret_hash: string;
+  readonly expires_at: Date;
+  readonly refreshed_at: Date;
+  readonly created_at: Date;
 }
 
-export function toSessionRecord(session: SessionEntity): SessionRecord {
+const toDate = (value: Date | string): Date => new Date(value);
+
+export function rowToSession(record: SessionRecord): Session {
   return {
-    id: session.id.value,
-    user_id: session.userId.value,
+    id: asSessionId(record.id),
+    userId: asUserId(record.user_id),
+    secretHash: record.secret_hash,
+    expiresAt: toDate(record.expires_at),
+    refreshedAt: toDate(record.refreshed_at),
+    createdAt: toDate(record.created_at),
+  };
+}
+
+export function sessionToRow(session: Session): SessionRecord {
+  return {
+    id: session.id,
+    user_id: session.userId,
     secret_hash: session.secretHash,
     expires_at: session.expiresAt,
     refreshed_at: session.refreshedAt,

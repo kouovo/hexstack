@@ -1,34 +1,17 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-
-import { singleton } from "../di";
-
 export interface RequestPrincipal {
-  userId: string;
-  sessionId: string;
-  role: string;
+  readonly userId: string;
+  readonly sessionId: string;
+  readonly role: string;
 }
 
-export interface RequestContextState {
-  requestId: string;
+/** Explicit per-call context threaded from transport boundaries into use cases. */
+export interface CallContext {
+  readonly requestId: string;
   /** Rate-limit key for anonymous calls. */
-  clientAddress?: string;
-  principal?: RequestPrincipal;
+  readonly clientAddress?: string;
+  readonly principal?: RequestPrincipal;
 }
 
-export const requestContextStorage = new AsyncLocalStorage<RequestContextState>();
-
-/** Reads the request-scoped context installed by the HTTP middleware; undefined outside a request. */
-@singleton()
-export class RequestContext {
-  getRequestId(): string | undefined {
-    return requestContextStorage.getStore()?.requestId;
-  }
-
-  getPrincipal(): RequestPrincipal | undefined {
-    return requestContextStorage.getStore()?.principal;
-  }
-
-  getClientAddress(): string | undefined {
-    return requestContextStorage.getStore()?.clientAddress;
-  }
+export function createCallContext(init: CallContext): CallContext {
+  return init;
 }

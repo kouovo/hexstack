@@ -1,21 +1,25 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { fileURLToPath } from "node:url";
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 
+import type { RunDbTx, RunInTx } from "../../cqrs/tx";
+import { appendOutboxEvents, withDomainEvents } from "../../events";
 import { createKyselyQueryBuilder, type SqlQueryBuilder } from "../kysely";
-import { KyselyTransactionManager, type TransactionScope } from "../transaction";
+import { createDbTxRunner } from "../tx";
 import { PgliteDialect } from "./pglite-dialect";
 
 /** The same migration files production applies (`pnpm db:migrate`). */
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL("../../../../../apps/api/drizzle/postgres", import.meta.url));
 
 export interface TestDatabase {
-  pglite: PGlite;
-  queryBuilder: SqlQueryBuilder;
-  transactions: KyselyTransactionManager;
+  readonly pglite: PGlite;
+  readonly db: SqlQueryBuilder;
+  /** Pure SQL transaction runner (no event plumbing). */
+  readonly runDbTx: RunDbTx;
+  /** SQL transaction runner composed with outbox append. */
+  readonly runInTx: RunInTx;
   close(): Promise<void>;
 }
 
@@ -23,14 +27,16 @@ export interface TestDatabase {
 export async function createTestDatabase(): Promise<TestDatabase> {
   const pglite = new PGlite();
   await migrate(drizzle(pglite), { migrationsFolder: MIGRATIONS_FOLDER });
-  const queryBuilder = createKyselyQueryBuilder(new PgliteDialect(pglite));
-  const transactions = new KyselyTransactionManager(new AsyncLocalStorage<TransactionScope>(), queryBuilder);
+  const db = createKyselyQueryBuilder(new PgliteDialect(pglite));
+  const runDbTx = createDbTxRunner(db);
+  const runInTx = withDomainEvents(runDbTx, { appendOutbox: appendOutboxEvents });
   return {
     pglite,
-    queryBuilder,
-    transactions,
+    db,
+    runDbTx,
+    runInTx,
     close: async () => {
-      await queryBuilder.destroy();
+      await db.destroy();
       await pglite.close().catch(() => undefined);
     },
   };

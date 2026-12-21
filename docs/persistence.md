@@ -2,8 +2,7 @@
 
 - [Overview](#overview)
 - [Schemas and table types](#schemas-and-table-types)
-- [Repositories](#repositories)
-- [Specifications](#specifications)
+- [Stores and readers](#stores-and-readers)
 - [Mappers and records](#mappers-and-records)
 - [Migrations](#migrations)
 - [Connection poolers](#connection-poolers)
@@ -14,9 +13,9 @@
 | ------------------------ | ------------------------------------------------------------------------------------------------ |
 | Runtime database         | Postgres (PGlite is used only by tests)                                                          |
 | Table definitions        | Drizzle, one `src/adapters/*.schema.ts` per context                                              |
-| Queries                  | Kysely, through the ambient [`TransactionManager`](../packages/common/src/db/transaction.ts)      |
+| Queries                  | Kysely, via explicit `db` (reads) and `unwrapKyselyTx(tx)` (transactional writes)                |
 | Migrations               | drizzle-kit, generated into [apps/api/drizzle/postgres](../apps/api/drizzle/postgres), applied by the CLI |
-| Outbox table             | `millstream_queue_outbox`, owned by millstream, created by a hand-written migration              |
+| Outbox table             | `outbox_events` (migration `0004_outbox_events.sql`), queried directly via Kysely               |
 
 All contexts share one database and one migration history. Each context defines and queries only its own tables.
 
@@ -34,15 +33,6 @@ export type TodoDatabase = KyselyTables<{ todo: typeof todo }>;
 export const TODO_TABLE = tableName("todo"); // "app_todo"
 ```
 
-| Helper              | Purpose                                                                                     |
-| ------------------- | ------------------------------------------------------------------------------------------- |
-| `pgTable`           | Drizzle table creator that prefixes names with `TABLE_PREFIX`                               |
-| `timestamp(name)`   | `timestamptz` column read as `Date`                                                         |
-| `KyselyTables<T>`   | Maps unprefixed name → Drizzle table to the prefixed Kysely table map                       |
-| `tableName(name)`   | Prefixed table name, typed as a literal                                                     |
-| `TABLE_PREFIX`      | `app_`; see [table-prefix.ts](../packages/common/src/db/schema/table-prefix.ts)               |
-| `TABLES_FILTER`     | `app_*`; the only tables drizzle-kit manages                                                |
-
 | Table         | Owner                                                            |
 | ------------- | ---------------------------------------------------------------- |
 | `app_todo`    | [todo](../packages/todo/src/adapters/todo.schema.ts)              |
@@ -51,63 +41,46 @@ export const TODO_TABLE = tableName("todo"); // "app_todo"
 
 A foreign key may only reference a table of the same context (`app_session.user_id` → `app_user.id`).
 
-## Repositories
+## Stores and readers
 
-A repository file (`adapters/<aggregate>.repository.ts`) contains the interface handlers depend on, the stored record
-type, the DI token and the implementation. The implementation gets its executor from the transaction manager, typed
-with the context's own table map:
+Outbound persistence ports live in `app/ports.ts` (`TodoStore`, `TodoReader`, `UserStore`, `UserReader`, `SessionStore`).
+Each adapter file exports a Kysely factory and an in-memory factory for tests:
 
 ```ts
-@singleton()
-export class KyselyTodoRepository implements TodoRepository {
-  constructor(@injectTransactionManager() private readonly transactions: TransactionManager) {}
-
-  async insert(todo: TodoEntity): Promise<void> {
-    await this.transactions.getExecutor<TodoDatabase>().insertInto(TODO_TABLE).values(toTodoRecord(todo)).execute();
-  }
+export function createKyselyTodoStore(db: SqlQueryBuilder): TodoStore {
+  return {
+    async findById(tx, id) {
+      const row = await unwrapKyselyTx<TodoDatabase>(tx)
+        .selectFrom(TODO_TABLE)
+        .selectAll()
+        .where("id", "=", id)
+        .executeTakeFirst();
+      return row ? rowToTodo(row) : undefined;
+    },
+    // ...
+  };
 }
 ```
 
-`getExecutor()` returns the current transaction when called inside `ApplicationTransactionPort.run`, and the pool
-otherwise. The query builder itself is untyped (`Kysely<any>`); the
-type parameter is what restricts a context to its tables.
-
-Shared helpers in [`@app/common/db`](../packages/common/src/db): `QueryVisitor` (specification → SQL),
-`toPersistenceDate` / `fromPersistenceDate`, `toPersistenceJson`.
-
-## Specifications
-
-Specifications express which entities match, without SQL in the domain. They are evaluated in memory with
-`spec.isSatisfiedBy(entity)` (used by test fakes) and in SQL by a `QueryVisitor` subclass
-([`TodoQueryVisitor`](../packages/todo/src/adapters/todo.query-visitor.ts)).
-
-```ts
-const spec = new TodoIdSpecification(id).and(new TodoStatusSpecification(TodoStatus.open()));
-await repo.findOne(spec);
-await repo.find(spec, { limit: 50 });
-```
-
-| Rule                                                                                                            |
-| --------------------------------------------------------------------------------------------------------------- |
-| Specifications compose with `.and()`, `.or()`, `.not()`                                                         |
-| `specificationBuilder()` ANDs optional filters and skips undefined values                                      |
-| Factories take parsed value objects (`TodoEntity.create(title)`); specifications only match and translate to SQL  |
-| Every specification has a visitor method and a SQL implementation                                               |
-| Specifications never accept column names or SQL fragments                                                       |
+- Write-side store methods take an explicit `TxToken` created by `createTxRunner` and unwrap it via
+  `unwrapKyselyTx<ContextDatabase>(tx)` so each context can only query its own tables and writes cannot accidentally
+  escape a transaction.
+- Read-side adapters (`createKyselyTodoReader`, `createKyselyUserReader`) close over `db`, select only DTO columns, and
+  never hydrate domain types or password hashes.
+- List reads use keyset pagination over `(created_at, id)`; the cursor codec lives in
+  [`@app/common/pagination`](../packages/common/src/pagination/index.ts).
 
 ## Mappers and records
 
-Each aggregate has one mapper file in `app/` with pure functions:
+Each domain type has pure mapper functions in `app/`:
 
-| Function            | Direction                                                          |
-| ------------------- | ------------------------------------------------------------------ |
-| `toXEntity(record)` | Stored record → entity (`rehydrate`, timestamps normalized)         |
-| `toXRecord(entity)` | Entity → stored record (database column names, `Date` values)      |
-| `toXDTO(entity)`    | Entity → public DTO (whitelisted fields, ISO timestamps)            |
+| Function           | Direction                                                          |
+| ------------------ | ------------------------------------------------------------------ |
+| `rowToX(record)`   | Stored record → immutable domain type (timestamps normalized)      |
+| `xToRow(entity)`   | Domain type → stored record (database column names, `Date` values) |
+| `toXDTO(entity)`   | Domain type → public DTO (whitelisted fields, ISO timestamps)      |
 
-The record type (`TodoRecord`) is declared in the repository file. The Kysely row type must stay assignable to
-it, which the repository's use of the mappers checks at compile time. Public DTOs never contain password hashes,
-session secrets or tokens.
+Public DTOs never contain password hashes, session secrets or tokens.
 
 ## Migrations
 
@@ -120,21 +93,13 @@ pnpm db:migrate                       # CLI: app db migrate
 - The [migrator](../packages/common/src/db/migrate.ts) takes a session-level advisory lock, so concurrent runs
   serialize, and connects with `POSTGRES_DIRECT_URL` (default `POSTGRES_URL`).
 - The API never migrates on boot. Run migrations as a deploy step before rolling out code that needs them.
-- `APP_MIGRATIONS_DIR` overrides where the CLI looks for migrations; the API image ships them in `drizzle/postgres`.
-
-| Migration                                                                                  | Notes                                                                                                                     |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| `0000_init`, `0001_auth`                                                                    | Tables and indexes                                                                                                        |
-| [0002_outbox_bullmq_relay](../apps/api/drizzle/postgres/0002_outbox_bullmq_relay.sql)       | Replaces the lease/retry outbox columns. Stop old relay processes first; `pending`, `processing` and `dead` rows are republished |
-| [0003_millstream_outbox](../apps/api/drizzle/postgres/0003_millstream_outbox.sql)           | Moves unpublished rows to `millstream_queue_outbox` and drops `app_outbox`. Stop old processes and drain the old `domain-event` queue first |
 
 ## Connection poolers
 
 No pooler is bundled. Behind a transaction-mode pooler such as PgBouncer:
 
 - set `POSTGRES_DIRECT_URL` to Postgres itself; migrations need session state;
-- code that runs through the pooler uses `SET LOCAL` / `set_config(..., true)` inside transactions only (the statement
-  timeout does), never session `SET`, session advisory locks, `LISTEN` or temporary tables; the outbox relay polls
-  instead of using `LISTEN`;
+- code that runs through the pooler uses `set_config(..., true)` (`SET LOCAL`) inside transactions only, never session
+  `SET`, session advisory locks, `LISTEN` or temporary tables; the outbox relay polls instead of using `LISTEN`;
 - named prepared statements need PgBouncer ≥ 1.21 with `max_prepared_statements > 0`; otherwise set
   `POSTGRES_PREPARE=false`.

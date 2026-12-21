@@ -1,12 +1,12 @@
+import { defineDomainEvent, type EventPayload } from "@app/common/ddd";
 import { z } from "@app/common/zod";
-import { defineEvent, type EventPayload } from "@millstream/cqrs";
 
-export const TodoCompletedEvent = defineEvent(
-  "todo.completed.v1",
+/** Internal domain fact emitted when an open todo is completed. */
+export const TodoCompletedEvent = defineDomainEvent(
+  "todo.completed",
   z.object({
     todoId: z.string(),
-    // JSON carries dates as strings; coerce turns them back into Date for handlers.
-    completedAt: z.coerce.date<Date>(),
+    completedAt: z.date(),
   }),
 );
 export type TodoCompletedEvent = EventPayload<typeof TodoCompletedEvent>;
