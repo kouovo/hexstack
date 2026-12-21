@@ -1,4 +1,3 @@
-import { isValidStorageBucket } from "../storage/bucket-name";
 import { z } from "../zod";
 
 /** Strict "true"/"false" environment flag; undefined falls back to `fallback`, anything else fails validation. */
@@ -23,23 +22,6 @@ export const serverEnvSchema = {
         .map((origin) => origin.trim())
         .filter(Boolean),
     ),
-  /** `redis` is shared by every replica; `memory` is process-local (development/single instance). Fail-open either way. */
-  CACHE_DRIVER: z.enum(["redis", "memory"]).default("redis"),
-  /** Keyv namespace: every cache, version and lock key starts with `<namespace>:`. Distinct per app/environment. */
-  CACHE_NAMESPACE: z
-    .string()
-    .trim()
-    .min(1)
-    .regex(/^[^:\s](?:.*[^:\s])?$/, "must not start/end with ':' or whitespace")
-    .default("app:cache"),
-  STORAGE_DRIVER: z.enum(["local", "minio"]).default("local"),
-  STORAGE_BUCKET: z.string().trim().refine(isValidStorageBucket, "must be a valid storage bucket name").default("app"),
-  STORAGE_LOCAL_ROOT: z.string().trim().min(1).default(".app-storage"),
-  STORAGE_MINIO_ENDPOINT: z.url().default("http://localhost:9000"),
-  STORAGE_MINIO_ACCESS_KEY: z.string().min(1).optional(),
-  STORAGE_MINIO_SECRET_KEY: z.string().min(1).optional(),
-  STORAGE_MINIO_REGION: z.string().trim().min(1).default("us-east-1"),
-  STORAGE_MINIO_USE_SSL: booleanEnv(false),
   /** App connection string. May point at a transaction-mode pooler such as PgBouncer. */
   POSTGRES_URL: z.string().optional(),
   /** Direct (non-pooled) Postgres for migrations, which need session state. Defaults to POSTGRES_URL. */

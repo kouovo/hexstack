@@ -5,7 +5,6 @@ import { NotifyTodoCompletedEventHandler } from "../app/event/notify-todo-comple
 import { TodoArchivedLogEventHandler } from "../app/event/todo-archived-log-event.handler";
 import { TodoCompletedLogEventHandler } from "../app/event/todo-completed-log-event.handler";
 import { TodoCreatedLogEventHandler } from "../app/event/todo-created-log-event.handler";
-import { TodoListCacheInvalidationHandler } from "../app/event/todo-list-cache-invalidation.handler";
 import { TodoArchivedEvent } from "../domain/todo/events/todo-archived.event";
 import { TodoCompletedEvent } from "../domain/todo/events/todo-completed.event";
 import { TodoCreatedEvent } from "../domain/todo/events/todo-created.event";
@@ -16,9 +15,6 @@ export const TODO_SUBSCRIPTIONS = {
     subscribe(TodoCreatedEvent, "todo.created.log", TodoCreatedLogEventHandler),
     subscribe(TodoCompletedEvent, "todo.completed.log", TodoCompletedLogEventHandler),
     subscribe(TodoArchivedEvent, "todo.archived.log", TodoArchivedLogEventHandler),
-    ...[TodoCreatedEvent, TodoCompletedEvent, TodoArchivedEvent].map((event) =>
-      subscribe(event, `todo.list-cache.${event.name}`, TodoListCacheInvalidationHandler),
-    ),
   ],
   outbox: [subscribe(TodoCompletedEvent, "todo.notify-completed", NotifyTodoCompletedEventHandler)],
 } satisfies EventSubscriptions;

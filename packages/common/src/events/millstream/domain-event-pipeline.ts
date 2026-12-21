@@ -1,7 +1,6 @@
 import { CORRELATION_ID, recoverer, Router } from "@millstream/core";
 import { jsonEventMarshaler } from "@millstream/cqrs";
 import { addForwarder } from "@millstream/forwarder";
-import { otelMiddleware } from "@millstream/otel";
 import { PgQueueSubscriber } from "@millstream/pg";
 
 import type { SqlQueryBuilder } from "../../db/kysely";
@@ -46,7 +45,6 @@ export class MillstreamDomainEventPipeline implements DomainEventPipeline {
       handlerName: "outbox-relay",
       forwarderTopic: OUTBOX_TOPIC,
       subscriber: outbox,
-      middlewares: [otelMiddleware({ system: "postgresql" })],
       publisher: {
         publish: async (topic, ...messages) => {
           const jobs = jobsOf.get(topic);

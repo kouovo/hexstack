@@ -11,6 +11,5 @@ export const COMMON_PUBLIC_ERRORS = {
   NotFoundError: (error) => ({ _tag: error._tag, message: error.message }),
   NotImplementedError: (error) => ({ _tag: error._tag, message: error.message }),
   ResourceBusyError: (error) => ({ _tag: error._tag, message: error.message }),
-  LockContentionError: (error) => ({ _tag: error._tag, message: error.message }),
   TooManyRequestsError: (error) => ({ _tag: error._tag, message: error.message }),
 } satisfies PublicErrorMap<CommonError>;

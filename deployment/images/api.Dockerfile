@@ -5,13 +5,12 @@ ARG NODE_VERSION=24
 FROM node:${NODE_VERSION}-bookworm-slim
 
 ENV NODE_ENV=production \
-    PORT=3001 \
-    STORAGE_LOCAL_ROOT=/app/storage
+    PORT=3001
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
- && mkdir -p /app/api /app/storage \
+ && mkdir -p /app/api \
  && chown -R node:node /app
 
 WORKDIR /app/api

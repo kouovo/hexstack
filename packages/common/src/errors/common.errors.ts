@@ -109,19 +109,6 @@ export class ResourceBusyError extends TaggedError("ResourceBusyError")<{ messag
   }
 }
 
-/** A distributed lock stayed held past the retry budget. Safe to retry shortly; `resource` is internal, never public. */
-export class LockContentionError extends TaggedError("LockContentionError")<{
-  resource: string;
-  ttlMs: number;
-  message: string;
-}> {
-  readonly kind = "locked";
-  readonly retryable = true;
-  constructor(resource: string, ttlMs: number) {
-    super({ resource, ttlMs, message: "Resource is busy, please try again shortly." });
-  }
-}
-
 /** The caller exceeded a rate limit; see `retryAfterSeconds` when available. */
 export class TooManyRequestsError extends TaggedError("TooManyRequestsError")<{ message: string }> {
   readonly kind = "rate-limited";
@@ -140,5 +127,4 @@ export type CommonError =
   | NotFoundError
   | NotImplementedError
   | ResourceBusyError
-  | LockContentionError
   | TooManyRequestsError;
