@@ -1,5 +1,4 @@
 import { registerApplication } from "@app/common/bootstrap";
-import { CACHE } from "@app/common/cache";
 import { APPLICATION_TRANSACTION_PORT } from "@app/common/cqrs";
 import { FakeApplicationTransaction } from "@app/common/cqrs/testing";
 import { container } from "@app/common/di";
@@ -67,12 +66,6 @@ beforeAll(() => {
   container.register(RATE_LIMITER, { useValue: { consume } });
   container.register(DOMAIN_EVENT_OUTBOX, { useValue: { publishMany: async () => [] } });
   container.register(APPLICATION_TRANSACTION_PORT, { useValue: new FakeApplicationTransaction() });
-  container.register(CACHE, {
-    useValue: {
-      getOrSetVersioned: (_namespace: string, load: () => Promise<unknown>) => load(),
-      bumpVersion: async () => {},
-    },
-  });
   registerApplication([identityContext, todoContext]);
 });
 beforeEach(() => {

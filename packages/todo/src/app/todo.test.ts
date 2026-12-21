@@ -1,4 +1,3 @@
-import { uncached } from "@app/common/cache/testing";
 import { DomainEventTracker } from "@app/common/cqrs";
 import { FakeApplicationTransaction, parsedHandler } from "@app/common/cqrs/testing";
 import { outboxEventNames } from "@app/common/events";
@@ -64,7 +63,7 @@ function setup() {
   const repo = new InMemoryTodoRepository(new DomainEventTracker(transaction, outbox, eventBus, outboxEventNames(TODO_SUBSCRIPTIONS)));
   const create = new CreateTodoCommandHandler(repo, transaction);
   const complete = new CompleteTodoCommandHandler(repo, transaction);
-  const list = new ListTodosQueryHandler(repo, uncached());
+  const list = new ListTodosQueryHandler(repo);
   return {
     repo,
     order,
@@ -175,31 +174,11 @@ describe("todo async flow", () => {
     await repo.updateIfStatus(todo, "open");
     const spy = vi.spyOn(repo, "markCompletionNotified");
 
-    const handler = new NotifyTodoCompletedEventHandler(repo, uncached());
+    const handler = new NotifyTodoCompletedEventHandler(repo);
     const event = { todoId: todo.id.value, completedAt: new Date() };
     await handler.handle(event);
     await handler.handle(event);
 
     expect(await Promise.all(spy.mock.results.map((r) => r.value))).toEqual([true, false]);
-  });
-
-  test("a redelivery after a failed invalidation still invalidates the list cache", async () => {
-    const repo = new InMemoryTodoRepository();
-    const todo = TodoEntity.create(TodoTitle.create("x").unwrap());
-    await repo.insert(todo);
-    todo.complete().unwrap();
-    await repo.updateIfStatus(todo, "open");
-
-    const cache = uncached();
-    const bump = vi.spyOn(cache, "bumpVersion").mockRejectedValueOnce(new Error("redis down")).mockResolvedValue(undefined);
-    const handler = new NotifyTodoCompletedEventHandler(repo, cache);
-    const event = { todoId: todo.id.value, completedAt: new Date() };
-
-    // First attempt claims the notification, then fails to invalidate: the job is retried.
-    await expect(handler.handle(event)).rejects.toThrow("redis down");
-    await handler.handle(event);
-
-    expect(bump).toHaveBeenCalledTimes(2);
-    await expect(bump.mock.results[1]!.value).resolves.toBeUndefined();
   });
 });

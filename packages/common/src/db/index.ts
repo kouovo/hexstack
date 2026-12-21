@@ -1,6 +1,5 @@
 export * from "./application-transaction-adapter";
 export * from "./client";
-export * from "./db.telemetry";
 export * from "./domain-event-outbox";
 export * from "./kysely";
 export * from "./migrate";

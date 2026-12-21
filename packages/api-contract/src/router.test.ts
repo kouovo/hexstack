@@ -1,5 +1,4 @@
 import { registerApplication } from "@app/common/bootstrap";
-import { CACHE } from "@app/common/cache";
 import { type RequestPrincipal, requestContextStorage } from "@app/common/context";
 import { APPLICATION_TRANSACTION_PORT } from "@app/common/cqrs";
 import { FakeApplicationTransaction } from "@app/common/cqrs/testing";
@@ -57,12 +56,6 @@ beforeAll(() => {
   container.register(RATE_LIMITER, { useValue: {} });
   container.register(SESSION_REPO, { useValue: {} });
   container.register(APPLICATION_TRANSACTION_PORT, { useValue: new FakeApplicationTransaction() });
-  container.register(CACHE, {
-    useValue: {
-      getOrSetVersioned: (_namespace: string, load: () => Promise<unknown>) => load(),
-      bumpVersion: async () => {},
-    },
-  });
   registerApplication([identityContext, todoContext]);
 });
 

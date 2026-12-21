@@ -1,9 +1,8 @@
 import { type Dialect, Kysely, ParseJSONResultsPlugin } from "kysely";
 
 import { createLogger } from "../logger";
-import { recordQuery } from "./db.telemetry";
 
-/** Creates the untyped Kysely query builder used by every context, with query telemetry and error logging. */
+/** Creates the untyped Kysely query builder used by every context, logging failed queries. */
 export function createKyselyQueryBuilder(dialect: Dialect) {
   const logger = createLogger("database");
 
@@ -12,9 +11,8 @@ export function createKyselyQueryBuilder(dialect: Dialect) {
     dialect,
     plugins: [new ParseJSONResultsPlugin()],
     log: (event) => {
-      recordQuery(event);
       if (event.level === "error") {
-        // No bound parameters: they can hold emails, password hashes or tokens, and logs leave the process (OTLP).
+        // No bound parameters: they can hold emails, password hashes or tokens.
         logger.error({ err: event.error, query: event.query.sql, duration: event.queryDurationMillis }, "kysely.error");
       }
     },

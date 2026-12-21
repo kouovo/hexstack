@@ -1,4 +1,3 @@
-import { registerCache } from "../cache/redis/register";
 import { bindHandler, MEDIATOR, Mediator } from "../cqrs/mediator";
 import { registerDatabase } from "../db/register";
 import { container } from "../di";
@@ -19,8 +18,6 @@ import { registerQueue } from "../queue/bullmq/register";
 import { JOB_DISPATCHER, type JobDispatcher } from "../queue/queue.port";
 import { registerRedis } from "../redis/register";
 import type { BoundedContext } from "../service/bounded-context";
-import { registerObjectStorage } from "../storage/adapters/register";
-import { STORAGE_PUBLIC_ERRORS } from "../storage/storage.public-errors";
 
 export type RegisterDIOptions = {
   contexts: readonly BoundedContext[];
@@ -28,12 +25,10 @@ export type RegisterDIOptions = {
   enableWorkers?: boolean;
 };
 
-/** Shared infrastructure: database, Redis, cache, storage, queue and the outbox relay. */
+/** Shared infrastructure: database, Redis, queue and the outbox relay. */
 export function registerInfrastructure({ enableWorkers = true }: Pick<RegisterDIOptions, "enableWorkers"> = {}): void {
   registerDatabase();
   registerRedis();
-  registerCache();
-  registerObjectStorage();
   registerPubSub();
   registerQueue({ enableWorkers });
 }
@@ -45,11 +40,7 @@ export function registerInfrastructure({ enableWorkers = true }: Pick<RegisterDI
 export function registerApplication(contexts: readonly BoundedContext[]): void {
   container.registerInstance(
     PUBLIC_ERROR_CATALOG,
-    new PublicErrorCatalog([
-      COMMON_PUBLIC_ERRORS,
-      STORAGE_PUBLIC_ERRORS,
-      ...contexts.flatMap(({ publicErrors }) => (publicErrors ? [publicErrors] : [])),
-    ]),
+    new PublicErrorCatalog([COMMON_PUBLIC_ERRORS, ...contexts.flatMap(({ publicErrors }) => (publicErrors ? [publicErrors] : []))]),
   );
 
   const subscriptions = mergeEventSubscriptions(contexts.map((context) => context.subscriptions ?? {}));

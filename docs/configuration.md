@@ -20,24 +20,13 @@ in [.env.example](../.env.example); the apps load `.env` from the repository roo
 | `POSTGRES_PREPARE`              | `true`         | Named prepared statements; `false` behind poolers that cannot track them                   |
 | `DB_STATEMENT_TIMEOUT_MS`       | `0`            | `statement_timeout` for application transactions; `0` disables                             |
 | `DB_HEAVY_STATEMENT_TIMEOUT_MS` | `120000`       | `statement_timeout` for transactions run with `heavy: true`                                 |
-| `REDIS_URL`                     | —              | Redis for cache, locks, rate limiting and BullMQ                                            |
+| `REDIS_URL`                     | —              | Redis for rate limiting and BullMQ                                                          |
 | `CORS_ORIGINS`                  | empty          | Comma-separated exact browser origins trusted by CORS and CSRF                              |
 | `SESSION_COOKIE_SECURE`         | `true`         | `false` only for plain-HTTP local development                                               |
-| `CACHE_DRIVER`                  | `redis`        | `redis` or `memory` (single process)                                                        |
-| `CACHE_NAMESPACE`               | `app:cache`    | Prefix of cache, version and lock keys                                                      |
-| `STORAGE_DRIVER`                | `local`        | `local` or `minio`                                                                          |
-| `STORAGE_BUCKET`                | `app`          | Bucket name (S3 naming rules)                                                               |
-| `STORAGE_LOCAL_ROOT`            | `.app-storage` | Root directory of the local driver                                                          |
-| `STORAGE_MINIO_ENDPOINT`        | `http://localhost:9000` | MinIO / S3-compatible endpoint                                                     |
-| `STORAGE_MINIO_ACCESS_KEY`      | —              | Required by the `minio` driver                                                              |
-| `STORAGE_MINIO_SECRET_KEY`      | —              | Required by the `minio` driver                                                              |
-| `STORAGE_MINIO_REGION`          | `us-east-1`    |                                                                                             |
-| `STORAGE_MINIO_USE_SSL`         | `false`        | Must match the endpoint scheme                                                              |
 | `OUTBOX_POLL_INTERVAL_MS`       | `1000`         | Relay poll interval when the outbox is empty                                                |
 | `DOMAIN_EVENT_JOB_ATTEMPTS`     | `10`           | Attempts per outbox job                                                                     |
 | `DOMAIN_EVENT_JOB_BACKOFF_MS`   | `1000`         | Base of the exponential backoff between attempts                                            |
 | `APP_MIGRATIONS_DIR`            | —              | CLI only: directory containing `postgres/`                                                  |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`   | —              | Enables OpenTelemetry; other standard `OTEL_*` variables apply                              |
 
 ### Web
 
@@ -70,8 +59,6 @@ rg -l '@app/' apps packages package.json --glob '!node_modules/**' --glob '!dist
   xargs sed -i 's#@app/#@yourscope/#g'
 pnpm install
 ```
-
-This also renames the OpenTelemetry instrumentation scopes (`@app/common/*`), which dashboards may filter on.
 
 ### Names
 

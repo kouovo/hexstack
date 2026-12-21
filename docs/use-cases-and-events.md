@@ -137,7 +137,7 @@ contexts; a duplicate name fails at startup.
 | How        | [In-process bus](../packages/common/src/events/in-process-event-bus.ts): `MemoryPubSub`, all handlers in parallel | Outbox row → relay → one BullMQ job per subscription → [worker](../packages/common/src/events/outbox-workers.ts) |
 | Guarantee  | Best effort: a failure is logged and dropped; process death loses it                     | At least once: handlers must be idempotent; BullMQ owns attempts, backoff, failed jobs      |
 | Context    | No request context, no transaction                                                       | No request context, no transaction                                                          |
-| Use for    | Logging, cache invalidation, broadcasts                                                  | Side effects that must happen                                                               |
+| Use for    | Logging, best-effort broadcasts                                                            | Side effects that must happen                                                               |
 
 Moving a handler from one list to the other changes its delivery. Fan-out is one `subscribe` per handler. Only events
 that have at least one outbox subscription are written to the outbox; every event is published in process.

@@ -16,13 +16,13 @@ above with a frozen lockfile and then applies the migrations to a fresh Postgres
 | Layer          | Exercises                                                                     | Doubles                                     | Examples                                                                                                                                           |
 | -------------- | ----------------------------------------------------------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Domain         | Value objects, transitions, specifications, role permissions                  | none                                        | [todo.entity.test.ts](../packages/todo/src/domain/todo/todo.entity.test.ts), [permissions.test.ts](../packages/identity/src/domain/rbac/permissions.test.ts) |
-| Application    | Use cases, event handlers, cache behavior                                     | in-memory repositories, transaction, cache  | [todo.test.ts](../packages/todo/src/app/todo.test.ts), [auth.test.ts](../packages/identity/src/app/auth.test.ts)                                     |
+| Application    | Use cases, event handlers                                                     | in-memory repositories, transaction         | [todo.test.ts](../packages/todo/src/app/todo.test.ts), [auth.test.ts](../packages/identity/src/app/auth.test.ts)                                     |
 | Adapters       | SQL repositories, constraints, rollback, conditional updates, outbox writes   | PGlite with the production migrations       | [todo.repository.test.ts](../packages/todo/src/adapters/todo.repository.test.ts), [user.repository.test.ts](../packages/identity/src/adapters/user.repository.test.ts) |
 | Ports          | Public error projections                                                      | none                                        | [todo](../packages/todo/src/ports/public-errors.test.ts), [identity](../packages/identity/src/ports/public-errors.test.ts)                           |
 | Contract       | Every procedure: authentication, RBAC, error mapping; permission catalog      | `registerApplication()` with fakes          | [router.test.ts](../packages/api-contract/src/router.test.ts)                                                                                      |
 | HTTP           | Middleware, cookies, CSRF, REST route, sign-up/sign-in flows                  | `registerApplication()` with fakes          | [app.test.ts](../apps/api/src/app.test.ts)                                                                                                          |
 | CLI            | Operator commands                                                             | stubbed service resolver                    | [user.test.ts](../apps/cli/src/commands/user.test.ts)                                                                                               |
-| Infrastructure | Event bus, outbox relay and workers, cache adapter, locks, telemetry          | in-memory Keyv, `MemoryPubSub`              | [packages/common](../packages/common/src)                                                                                                           |
+| Infrastructure | Event bus, outbox relay and workers                                            | `MemoryPubSub`                              | [packages/common](../packages/common/src)                                                                                                           |
 
 ## Wiring tests
 
@@ -32,7 +32,7 @@ contexts:
 ```ts
 container.register(TODO_REPO, { useValue: todoRepo });
 container.register(USER_REPO, { useValue: userRepo });
-// … SESSION_REPO, PASSWORD_HASHER, RATE_LIMITER, DOMAIN_EVENT_OUTBOX, APPLICATION_TRANSACTION_PORT, CACHE
+// … SESSION_REPO, PASSWORD_HASHER, RATE_LIMITER, DOMAIN_EVENT_OUTBOX, APPLICATION_TRANSACTION_PORT
 registerApplication([identityContext, todoContext]);
 ```
 
@@ -56,7 +56,7 @@ conditional updates are tested sequentially.
 
 ## Not covered by the suite
 
-Real Postgres concurrency, Redis Lua scripts, BullMQ, MinIO, and browser cookie behavior. Verify them in an integration
+Real Postgres concurrency, Redis Lua scripts, BullMQ, and browser cookie behavior. Verify them in an integration
 or staging environment. There is no browser end-to-end suite.
 
 ## Conventions

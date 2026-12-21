@@ -38,15 +38,15 @@ Specifications: `TodoIdSpecification`, `TodoTitleSpecification`, `TodoStatusSpec
 | `ListTodosQuery`      | `todo.list`     | `todo:read`     | [list-todos.query.ts](../packages/todo/src/app/query/list-todos.query.ts)               |
 
 All return [`TodoDTO`](../packages/todo/src/app/todo.dto.ts) (`ListTodosQuery`: an array). `ListTodosQuery` reads
-through the cache (`todos:list` namespace, 30 s ± 10 % TTL, single-flight loads).
+via the repository and its specifications.
 
 ### Events
 
 | Event                | Wire name           | Subscriptions                                                                                       |
 | -------------------- | ------------------- | --------------------------------------------------------------------------------------------------- |
-| `TodoCreatedEvent`   | `todo.created.v1`   | in-process: `todo.created.log`, `todo.list-cache.todo.created.v1`                                    |
-| `TodoCompletedEvent` | `todo.completed.v1` | in-process: `todo.completed.log`, `todo.list-cache.todo.completed.v1`; outbox: `todo.notify-completed` |
-| `TodoArchivedEvent`  | `todo.archived.v1`  | in-process: `todo.archived.log`, `todo.list-cache.todo.archived.v1`                                  |
+| `TodoCreatedEvent`   | `todo.created.v1`   | in-process: `todo.created.log`                                                                      |
+| `TodoCompletedEvent` | `todo.completed.v1` | in-process: `todo.completed.log`; outbox: `todo.notify-completed`                                   |
+| `TodoArchivedEvent`  | `todo.archived.v1`  | in-process: `todo.archived.log`                                                                     |
 
 Declared in [ports/events.ts](../packages/todo/src/ports/events.ts). `todo.notify-completed` sets
 `completion_notified_at` once, conditionally, and is the example of an idempotent outbox consumer.

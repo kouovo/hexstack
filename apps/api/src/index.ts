@@ -1,6 +1,3 @@
-// Keep first: the OpenTelemetry SDK must own the global providers before any app module loads.
-// Side-effect import on purpose: import sorting never moves those.
-import "./telemetry";
 import "reflect-metadata";
 import { registerDI } from "@app/common/bootstrap";
 import { container } from "@app/common/di";
@@ -13,7 +10,6 @@ import { createApp } from "./app";
 import { CONTEXTS } from "./contexts";
 import { startMaintenanceScheduler } from "./maintenance";
 import { appLogger } from "./middlewares/logger";
-import { shutdownTelemetry } from "./telemetry";
 
 registerDI({ contexts: CONTEXTS });
 
@@ -41,7 +37,6 @@ const shutdown = (signal: NodeJS.Signals) => {
   void domainEvents
     .close()
     .catch((error: unknown) => appLogger.error({ err: error }, "domain-event pipeline close failed"))
-    .then(() => shutdownTelemetry())
     .finally(() => process.exit(0));
 };
 process.once("SIGTERM", shutdown);

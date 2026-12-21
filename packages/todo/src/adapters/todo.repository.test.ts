@@ -192,14 +192,7 @@ test("outbox handler is idempotent against the real table", async () => {
   const created = ok(await create.execute({ title: "deliver twice" }));
   ok(await complete.execute({ todoId: created.id }));
 
-  const notify = new NotifyTodoCompletedEventHandler(repo, {
-    get: async () => undefined,
-    set: async () => {},
-    delete: async () => {},
-    bumpVersion: async () => {},
-    getOrSet: (_key, load) => load(),
-    getOrSetVersioned: (_namespace, load) => load(),
-  });
+  const notify = new NotifyTodoCompletedEventHandler(repo);
   await notify.handle({ todoId: created.id, completedAt: new Date() });
   const first = (await repo.findOne(new TodoIdSpecification(ok(TodoId.create(created.id)))))?.completionNotifiedAt;
   await notify.handle({ todoId: created.id, completedAt: new Date() });

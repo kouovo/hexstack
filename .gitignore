@@ -19,9 +19,6 @@ build
 # Debug
 npm-debug.log*
 
-# Local object-storage data (all apps/cwds)
-.app-storage/
-
 # Misc
 .DS_Store
 *.pem
