@@ -113,7 +113,7 @@ flowchart TD
 
 - Bounded contexts never import each other. What they share (`CallContext`, authorization policy, `RunInTx`, error
   catalogs, and event plumbing) lives in `common`.
-- Inside a context, `domain` depends on nothing but `common/ddd`, `better-result`, Zod, and millstream event definitions;
+- Inside a context, `domain` depends on nothing but `common/ddd`, `better-result`, Zod, and types from `common/auth`;
   `app` depends on `domain` and on port types it declares; `adapters` and `ports` depend on `app`.
 - `common` never imports a context. Each app's composition root (`apps/api/src/runtime.ts`, `apps/cli/src/services.ts`)
   wires infrastructure, adapters, applications, and ports directly with plain functions — no DI container or runtime lookup.

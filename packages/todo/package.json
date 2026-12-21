@@ -19,8 +19,6 @@
   },
   "devDependencies": {
     "@app/typescript-config": "workspace:*",
-    "@millstream/core": "^0.5.0",
-    "@millstream/forwarder": "^0.5.0",
     "@types/node": "^24.10.0",
     "vitest": "^4.1.12"
   }

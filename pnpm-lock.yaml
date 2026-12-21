@@ -321,12 +321,6 @@ importers:
       '@app/typescript-config':
         specifier: workspace:*
         version: link:../typescript-config
-      '@millstream/core':
-        specifier: ^0.5.0
-        version: 0.5.0
-      '@millstream/forwarder':
-        specifier: ^0.5.0
-        version: 0.5.0
       '@types/node':
         specifier: ^24.10.0
         version: 24.19.2
@@ -989,14 +983,6 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
-
-  '@millstream/core@0.5.0':
-    resolution: {integrity: sha512-NoafZstiUFc1epvfizJR8ymzbhr+mFDxBQLb25TK+LD1HBDT0mVFvtaOr0b8RkPeOpVTvORilL2HhGdt3RSgjQ==}
-    engines: {node: '>=22'}
-
-  '@millstream/forwarder@0.5.0':
-    resolution: {integrity: sha512-rdlT4aEu64gx9r5sa9T7CkC/XzU81kDlR5PW/2o86vLLBkHR1MoFoI8hS+PefBUR8mWUUk8lwxEzmw7swtkTfA==}
-    engines: {node: '>=22'}
 
   '@msgpackr-extract/msgpackr-extract-darwin-arm64@3.0.4':
     resolution: {integrity: sha512-LCkGo6JDfaBhgST7UpPWgNgLINpcpabaHfyz5OBx75nUYxBsaEPxjnyNjWpeb/xBup/682QnBfRBy2/LvPutZQ==}
@@ -3373,12 +3359,6 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
-
-  '@millstream/core@0.5.0': {}
-
-  '@millstream/forwarder@0.5.0':
-    dependencies:
-      '@millstream/core': 0.5.0
 
   '@msgpackr-extract/msgpackr-extract-darwin-arm64@3.0.4':
     optional: true

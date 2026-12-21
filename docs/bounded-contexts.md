@@ -112,7 +112,7 @@ Composed by [`createIdentityApp`](../packages/identity/src/app/create-identity-a
 | Inbound  | [ports/http.ts](../packages/identity/src/ports/http.ts)                            | `createAuthenticateMiddleware`: cookie → `CallContext.principal` |
 | Inbound  | [ports/session-cookie.ts](../packages/identity/src/ports/session-cookie.ts)        | Cookie name, parsing and serialization                        |
 | Inbound  | [ports/jobs.ts](../packages/identity/src/ports/jobs.ts)                            | `scheduleSessionCleanup()`: hourly BullMQ repeatable job      |
-| Inbound  | [ports/events.ts](../packages/identity/src/ports/events.ts)                        | `createIdentitySubscriptions`                                 |
+| Inbound  | [ports/events.ts](../packages/identity/src/ports/events.ts)                        | `createIdentityDomainSubscriptions`, `createIdentityIntegrationSubscriptions` |
 | Inbound  | [ports/public-errors.ts](../packages/identity/src/ports/public-errors.ts)          | `IDENTITY_PUBLIC_ERRORS`                                      |
 | Outbound | [app/ports.ts](../packages/identity/src/app/ports.ts)                              | `UserStore`, `UserReader`, `SessionStore`, `PasswordHasher` |
 | Adapter  | [adapters/](../packages/identity/src/adapters)                                     | Kysely & in-memory stores/readers, `createArgon2PasswordHasher`, Drizzle tables |
@@ -120,10 +120,10 @@ Composed by [`createIdentityApp`](../packages/identity/src/app/create-identity-a
 ## Adding a bounded context
 
 1. **Package.** Create `packages/invoice` modeled on `packages/todo`, renamed to `@app/invoice`, then run `pnpm install`.
-2. **Domain** (`src/domain/invoice/`). Immutable types, branded parsers, pure transition functions returning `{ entity, events }`, errors, permission declaration, and `defineEvent("invoice.<fact>.v1", schema)`.
+2. **Domain** (`src/domain/invoice/`). Immutable types, branded parsers, pure transition functions returning `{ entity, events }`, errors, permission declaration, `defineDomainEvent("invoice.<fact>", schema)` for internal facts and `defineIntegrationEvent("invoice.<fact>.v1", schema)` for the versioned wire contract.
 3. **Application** (`src/app/`). Outbound port types in `ports.ts`, DTOs, pure mappers, use-case factories in `use-cases.ts`, and `createInvoiceApp(deps)` wiring `createCommand` / `createQuery` with declared auth.
 4. **Adapters** (`src/adapters/`). Drizzle schema (`pgTable`), `InvoiceDatabase`, and Kysely + in-memory store/reader factories.
-5. **Ports** (`src/ports/`). `createInvoiceRouter(app)`, `createInvoiceSubscriptions(deps)`, and `INVOICE_PUBLIC_ERRORS`.
+5. **Ports** (`src/ports/`). `createInvoiceRouter(app)`, `createInvoiceDomainSubscriptions()`, `createInvoiceIntegrationSubscriptions(deps)`, and `INVOICE_PUBLIC_ERRORS`.
 6. **Composition.** Wire the context in [`apps/api/src/runtime.ts`](../apps/api/src/runtime.ts) (and [`apps/cli/src/services.ts`](../apps/cli/src/services.ts) if CLI uses it) and mount its router in [`packages/api-contract/src/router.ts`](../packages/api-contract/src/router.ts).
 7. **Migration.** Run `pnpm db:generate --name add_invoice`; drizzle-kit picks up every `packages/*/src/adapters/*.schema.ts`.
 8. **Client.** The web app gets `orpc.invoice.*` automatically from `AppRouter`; no code generation.

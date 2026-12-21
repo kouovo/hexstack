@@ -17,7 +17,7 @@ Postgres 17 (`TEST_POSTGRES_URL`) suites, then applies migrations to a fresh Pos
 
 | Layer          | Exercises                                                                     | Doubles                                     | Examples                                                                                                                                           |
 | -------------- | ----------------------------------------------------------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Domain         | Branded parsers, pure transitions, role permissions                           | none                                        | [todo.test.ts](../packages/todo/src/domain/todo/todo.test.ts), [user.test.ts](../packages/identity/src/domain/user/user.test.ts), [permissions.test.ts](../packages/identity/src/domain/rbac/permissions.test.ts) |
+| Domain         | Branded parsers, pure transitions, state machines                              | none                                        | [todo.test.ts](../packages/todo/src/domain/todo/todo.test.ts), [user.test.ts](../packages/identity/src/domain/user/user.test.ts), [session.test.ts](../packages/identity/src/domain/session/session.test.ts) |
 | Application    | Use cases, auth enforcement, event handlers                                   | in-memory store/reader factories, `createFakeTxRunner` | [todo.test.ts](../packages/todo/src/app/todo.test.ts), [auth.test.ts](../packages/identity/src/app/auth.test.ts)                           |
 | Adapters       | SQL stores/readers, constraints, rollback, conditional updates, outbox writes | PGlite locally; real Postgres 17 in CI (`TEST_POSTGRES_URL`) | [todo.store.test.ts](../packages/todo/src/adapters/todo.store.test.ts), [user.store.test.ts](../packages/identity/src/adapters/user.store.test.ts) |
 | Ports          | Public error projections                                                      | none                                        | [todo](../packages/todo/src/ports/public-errors.test.ts), [identity](../packages/identity/src/ports/public-errors.test.ts)                           |
@@ -50,5 +50,5 @@ migrations production runs, and expose `{ backend, db, runDbTx, runInTx, exec, q
 
 ## Not covered by the suite
 
-Redis Lua scripts, BullMQ, and browser cookie behavior. Verify them in an integration or staging environment. There is
-no browser end-to-end suite.
+BullMQ and browser cookie behavior. Verify them in an integration or staging environment. There is no browser
+end-to-end suite.

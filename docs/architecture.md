@@ -63,7 +63,7 @@ Arrows are imports, not call order.
 1. **Contexts do not import each other.** Shared types (`CallContext`, `AuthorizationPolicy`, `RunInTx`, `TxToken`) live
    in `common`, and cross-context facts travel as data (event payloads, role strings).
 2. **`common` never imports a context.** Composition roots in `apps/api` and `apps/cli` assemble contexts directly.
-3. **`domain` imports only `@app/common/ddd`, `@app/common/zod`, `better-result`, millstream event definitions, and
+3. **`domain` imports only `@app/common/ddd`, `@app/common/zod`, `better-result`, and
    types from `@app/common/auth`.**
 4. **`app` imports its own `domain` and common ports** (`@app/common/cqrs`, `auth`, `context`, `events`, `pagination`,
    `logger`, `zod`), never common drivers (`@app/common/db`, `queue/bullmq`, `redis`) and never `adapters/`.

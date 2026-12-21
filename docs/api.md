@@ -12,7 +12,8 @@
 
 | Path        | Description                                                                          |
 | ----------- | ------------------------------------------------------------------------------------ |
-| `/health`   | `{ "status": "ok" }`                                                                  |
+| `/health`   | `{ "status": "ok" }` — liveness, no external I/O                             |
+| `/readyz`   | Readiness: Postgres `SELECT 1` + Redis `PING` within 2 s (503 when degraded) plus non-failing `outbox` backlog stats |
 | `/rpc/*`    | oRPC router from [`@app/api-contract`](../packages/api-contract/src/router.ts)        |
 | `/todos`    | REST example, served by the todo context's [HTTP port](../packages/todo/src/ports/http.ts) |
 

@@ -1,39 +1,43 @@
 # Infrastructure
 
-Shared infrastructure lives in [`@app/common`](../packages/common). Contexts depend on the ports; the adapters are
-registered by [`registerInfrastructure()`](../packages/common/src/bootstrap/register.ts).
+Shared infrastructure lives in [`@app/common`](../packages/common). There is no container or registration step:
+apps build the pieces explicitly in their composition roots from the config slices they parsed once at startup.
 
-| Port                                                                              | Token                  | Adapter                                                                                              |
-| --------------------------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------- |
-| [`ApplicationTransactionPort`](../packages/common/src/cqrs/transaction.port.ts)   | `APPLICATION_TRANSACTION_PORT` | [`ApplicationTransactionAdapter`](../packages/common/src/db/application-transaction-adapter.ts) |
-| [`JobDispatcher`](../packages/common/src/queue/queue.port.ts)                     | `JOB_DISPATCHER`       | [`BullMQJobDispatcher`](../packages/common/src/queue/bullmq/bullmq-job-dispatcher.adapter.ts)          |
-| [`DomainEventPipeline`](../packages/common/src/events/pipeline.port.ts)           | `DOMAIN_EVENT_PIPELINE`| [`MillstreamDomainEventPipeline`](../packages/common/src/events/millstream/domain-event-pipeline.ts)   |
+| Factory                                                  | Scope                                                             | Returns                                              |
+| -------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------- |
+| [`createInfrastructure`](../packages/common/src/bootstrap/compose.ts) | Postgres (Kysely + Postgres.js), Redis client and BullMQ queue   | `{ db, redis, queue, close() }`                      |
+| [`createPostgresDatabase`](../packages/common/src/bootstrap/compose.ts) | Postgres only, for processes with no Redis or workers (the CLI) | `{ db, close() }`                                    |
+| [`createSharedPolicies`](../packages/common/src/bootstrap/compose.ts) | Composes context permission declarations and public error maps    | `{ authPolicy, publicErrors }`                       |
+| [`createEventRuntime`](../packages/common/src/events/runtime.ts)      | Domain/Integration subscriptions; optional relay and BullMQ workers | `{ appendOutbox, dispatchInProcess, relayOnce, start, close }` |
+| [`createReadinessChecker`](../packages/common/src/bootstrap/readiness.ts) | Postgres `SELECT 1` + Redis `PING` within a 2 s timeout, plus outbox backlog stats | `() => Promise<ReadinessReport>` |
+
+`createInfrastructure().close()` tears resources down in reverse order: queue, Redis, Postgres.
 
 - [Queues and scheduled jobs](#queues-and-scheduled-jobs)
 - [Logging](#logging)
 
 ## Queues and scheduled jobs
 
-[`BullMQJobDispatcher`](../packages/common/src/queue/bullmq/bullmq-job-dispatcher.adapter.ts) implements `JobDispatcher`:
-`enqueue`, `registerJob`, `scheduleRepeat`, `unscheduleRepeat`. With `enableWorkers: false` (the CLI) jobs can be
-enqueued but no worker starts. Completed jobs are kept up to 1,000, failed jobs up to 5,000.
+[`createBullMQJobDispatcher`](../packages/common/src/queue/bullmq/bullmq-job-dispatcher.adapter.ts) implements
+`JobDispatcher`: `enqueue`, `registerJob`, `scheduleRepeat`, `unscheduleRepeat`. With `workersEnabled: false` the CLI
+can enqueue jobs but starts no worker. Completed jobs are kept up to 1,000, failed jobs up to 5,000.
 
-At API startup ([index.ts](../apps/api/src/index.ts), [maintenance.ts](../apps/api/src/maintenance.ts)):
+At API startup ([runtime.ts](../apps/api/src/runtime.ts), [maintenance.ts](../apps/api/src/maintenance.ts)):
 
-| Job                                   | Schedule        | Owner                                                 |
-| ------------------------------------- | --------------- | ----------------------------------------------------- |
-| Outbox relay                          | continuous      | `common` (`DOMAIN_EVENT_PIPELINE`), every replica     |
-| One worker per outbox subscription    | on demand       | `common` (`registerJobs`)                              |
-| `session-cleanup-tick`                | hourly, cluster-wide | identity ([jobs.ts](../packages/identity/src/ports/jobs.ts)) |
-| Retired `outbox-relay-tick`, `outbox-cleanup-tick` | removed at startup | apps/api                            |
+| Job                                  | Schedule             | Owner                                                    |
+| ------------------------------------ | -------------------- | -------------------------------------------------------- |
+| Outbox relay                         | continuous per replica | `createEventRuntime` (`FOR UPDATE SKIP LOCKED` claims)   |
+| One worker per integration subscription | on demand         | `createEventRuntime` (`registerIntegrationWorkers`)     |
+| `session-cleanup-tick`               | hourly, cluster-wide | identity ([jobs.ts](../packages/identity/src/ports/jobs.ts)) |
+| `outbox-backlog-check`               | every 5 minutes      | `maintenance.ts`; warns above `OUTBOX_BACKLOG_WARN_COUNT` / `OUTBOX_BACKLOG_WARN_AGE_SECONDS` |
+| Retired `outbox-relay-tick`, `outbox-cleanup-tick` | unscheduled at startup | `maintenance.ts`                              |
 
 `SIGTERM` / `SIGINT` stop the HTTP server, close the relay (in-flight deliveries finish or return to their queue),
-and exit.
+close the event runtime, and exit.
 
 ## Logging
 
-[`logger/index.ts`](../packages/common/src/logger/index.ts) exports the pino root logger, module-tagged child loggers
-(`createLogger(module)`), and `toFieldsLogger()`, which adapts pino to millstream's `{ debug, info, error }(msg, fields)`
-shape. An `error` field becomes pino's serialized `err`. `LOG_LEVEL` sets the level (default `info`); development uses
-`pino-pretty`, production writes JSON to stdout. Failed Kysely queries are logged with the parameterized SQL text and
-without bound parameters.
+[`logger/index.ts`](../packages/common/src/logger/index.ts) exports the pino root logger and module-tagged child
+loggers (`createLogger(module)`). `LOG_LEVEL` sets the level (default `info`); development uses `pino-pretty`,
+production writes JSON to stdout. Failed Kysely queries are logged with the parameterized SQL text and without bound
+parameters.
