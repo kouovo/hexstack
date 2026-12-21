@@ -5,39 +5,16 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { OUTBOX_TOPIC as OUTBOX } from "../../db/millstream";
 import { z } from "../../zod";
+import type { DomainEventPipeline } from "../pipeline.port";
 import { subscribe } from "../subscription";
-import { MillstreamDomainEventPipeline } from "./domain-event-pipeline";
-
-// The relay hardwires Postgres; swap the outbox for an in-memory Pub/Sub.
-const transports = vi.hoisted(() => ({
-  outbox: undefined as never,
-  logger: undefined as never,
-}));
-vi.mock("../../db/millstream", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../db/millstream")>()),
-  createMillstreamDriver: () => ({}),
-}));
-vi.mock("../../logger", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../logger")>()),
-  toFieldsLogger: () => transports.logger,
-}));
-vi.mock("@millstream/pg", () => ({
-  PgQueueSubscriber: class {
-    constructor() {
-      return transports.outbox;
-    }
-  },
-}));
+import { createMillstreamDomainEventPipeline } from "./domain-event-pipeline";
 
 const ThingDone = defineEvent("test.thing-done.v1", z.object({ thingId: z.string(), doneAt: z.coerce.date<Date>() }));
 const ThingGone = defineEvent("test.thing-gone.v1", z.object({ thingId: z.string() }));
 
-// The relay only reads subscription names; handlers run in the worker.
-class NoopHandler {
-  handle() {}
-}
+const noop = () => {};
 
-let pipeline: MillstreamDomainEventPipeline | undefined;
+let pipeline: DomainEventPipeline | undefined;
 afterEach(async () => {
   await pipeline?.close();
   pipeline = undefined;
@@ -46,17 +23,23 @@ afterEach(async () => {
 async function setup() {
   // Nacked messages are redelivered, like the SQL outbox does; the delay keeps the loop from spinning.
   const outbox = new MemoryPubSub({ nackResendMs: 20 });
-  const dispatcher = { enqueue: vi.fn(async () => {}), registerJob: vi.fn(), scheduleRepeat: vi.fn(), unscheduleRepeat: vi.fn() };
+  const dispatcher = {
+    enqueue: vi.fn(async () => {}),
+    registerJob: vi.fn(),
+    scheduleRepeat: vi.fn(),
+    unscheduleRepeat: vi.fn(),
+    close: vi.fn(async () => {}),
+  };
   const logger = { debug: vi.fn(), info: vi.fn(), error: vi.fn() };
-  Object.assign(transports, { outbox, logger });
-  pipeline = new MillstreamDomainEventPipeline(
-    undefined as never, // the database is only reached through the mocked outbox subscriber
-    [subscribe(ThingDone, "billing", NoopHandler), subscribe(ThingDone, "email", NoopHandler), subscribe(ThingGone, "audit", NoopHandler)],
+  pipeline = createMillstreamDomainEventPipeline({
+    db: undefined as never,
+    routes: [subscribe(ThingDone, "billing", noop), subscribe(ThingDone, "email", noop), subscribe(ThingGone, "audit", noop)],
     dispatcher,
-  );
+    logger,
+    createSubscriber: () => outbox,
+  });
   await pipeline.start();
   return {
-    // What the business transaction writes: a millstream EventBus over the forwarder outbox.
     events: new EventBus({ publisher: new ForwarderPublisher(outbox, OUTBOX) }),
     rawOutbox: outbox,
     dispatcher,

@@ -1,11 +1,9 @@
 import { createHash } from "node:crypto";
 
-import { singleton } from "@app/common/di";
 import type { Redis } from "@app/common/redis";
-import { injectRedisClient } from "@app/common/redis";
 import { Result } from "better-result";
 
-import type { RateLimiter, RateLimitPolicy } from "../app/rate-limiter.port";
+import type { RateLimiter, RateLimitPolicy } from "../app/ports";
 import { RateLimiterUnavailableError } from "../domain/auth.errors";
 
 /** One Lua call, so concurrent replicas cannot over-spend; Redis TIME, so skewed clocks agree. */
@@ -38,25 +36,18 @@ redis.call('PEXPIRE', key, capacity * refill_ms)
 return allowed
 `;
 
-@singleton()
-export class RedisTokenBucketRateLimiter implements RateLimiter {
-  constructor(@injectRedisClient() private readonly redis: Redis) {}
-
-  async consume(policy: RateLimitPolicy, key: string): Promise<Result<boolean, RateLimiterUnavailableError>> {
-    // No raw email addresses / client IPs in Redis keys (the hash is a bucket key, not anonymisation).
-    const bucket = createHash("sha256").update(key).digest("hex");
-    try {
-      const allowed = await this.redis.eval(
-        TOKEN_BUCKET,
-        1,
-        `rate-limit:${policy.name}:${bucket}`,
-        policy.capacity,
-        policy.refillIntervalMs,
-      );
-      return Result.ok(allowed === 1);
-    } catch (cause) {
-      // Fails closed; the boundary reports the failure once, with the original error as cause.
-      return Result.err(new RateLimiterUnavailableError({ policy: policy.name, cause }));
-    }
-  }
+export function createRedisRateLimiter(redis: Redis): RateLimiter {
+  return {
+    async consume(policy: RateLimitPolicy, key: string): Promise<Result<boolean, RateLimiterUnavailableError>> {
+      // No raw email addresses / client IPs in Redis keys.
+      const bucket = createHash("sha256").update(key).digest("hex");
+      try {
+        const allowed = await redis.eval(TOKEN_BUCKET, 1, `rate-limit:${policy.name}:${bucket}`, policy.capacity, policy.refillIntervalMs);
+        return Result.ok(allowed === 1);
+      } catch (cause) {
+        // Fails closed; the boundary reports the failure once, with the original error as cause.
+        return Result.err(new RateLimiterUnavailableError({ policy: policy.name, cause }));
+      }
+    },
+  };
 }

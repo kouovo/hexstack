@@ -1,17 +1,10 @@
-import { currentPrincipal } from "@app/common/auth";
-import { RequestContext } from "@app/common/context";
-import { MEDIATOR, type Mediator } from "@app/common/cqrs";
-import { container } from "@app/common/di";
+import { requirePrincipal } from "@app/common/auth";
 import { reportRpcResult, rpcMutation, rpcQuery } from "@app/common/rpc";
 
 import type { AuthResult, CurrentUserDTO } from "../app/auth.dto";
-import { SignInCommand, signInInput } from "../app/command/sign-in.command";
-import { SignOutAllCommand, SignOutCommand } from "../app/command/sign-out.command";
-import { SignUpCommand, signUpInput } from "../app/command/sign-up.command";
-import { GetCurrentUserQuery } from "../app/query/get-current-user.query";
+import type { IdentityApp } from "../app/create-identity-app";
+import { signInInput, signUpInput } from "../app/use-cases";
 import { serializeClearedSessionCookie, serializeSessionCookie } from "./session-cookie";
-
-const mediator = () => container.resolve<Mediator>(MEDIATOR);
 
 /** The token only ever travels in the HttpOnly cookie, never in a response body. */
 function issueSession(headers: Headers | undefined, { user, token, expiresAt }: AuthResult) {
@@ -19,42 +12,47 @@ function issueSession(headers: Headers | undefined, { user, token, expiresAt }: 
   return { user };
 }
 
-const signUp = rpcMutation
-  .meta({ public: true })
-  .input(signUpInput)
-  .handler(async ({ input, context }) => {
-    const clientKey = container.resolve(RequestContext).getClientAddress() ?? "unknown";
-    const result = reportRpcResult(await mediator().execute(SignUpCommand, { ...input, clientKey }));
-    return issueSession(context.resHeaders, result);
-  });
+/** Inbound oRPC port for authentication; closes over the typed IdentityApp. */
+export function createAuthRouter(app: IdentityApp) {
+  return {
+    signUp: rpcMutation
+      .meta({ public: true })
+      .input(signUpInput)
+      .handler(async ({ input, context }) => {
+        const clientKey = context.callContext.clientAddress ?? "unknown";
+        const result = reportRpcResult(await app.signUp(context.callContext, { ...input, clientKey }));
+        return issueSession(context.resHeaders, result);
+      }),
 
-const signIn = rpcMutation
-  .meta({ public: true })
-  .input(signInInput)
-  .handler(async ({ input, context }) => {
-    const result = reportRpcResult(await mediator().execute(SignInCommand, input));
-    return issueSession(context.resHeaders, result);
-  });
+    signIn: rpcMutation
+      .meta({ public: true })
+      .input(signInInput)
+      .handler(async ({ input, context }) => {
+        const result = reportRpcResult(await app.signIn(context.callContext, input));
+        return issueSession(context.resHeaders, result);
+      }),
 
-const signOut = rpcMutation.handler(async ({ context }) => {
-  const principal = reportRpcResult(currentPrincipal());
-  reportRpcResult(await mediator().execute(SignOutCommand, { sessionId: principal.sessionId }));
-  context.resHeaders?.append("set-cookie", serializeClearedSessionCookie());
-  return { ok: true as const };
-});
+    signOut: rpcMutation.handler(async ({ context }) => {
+      const principal = reportRpcResult(requirePrincipal(context.callContext));
+      reportRpcResult(await app.signOut(context.callContext, { sessionId: principal.sessionId }));
+      context.resHeaders?.append("set-cookie", serializeClearedSessionCookie());
+      return { ok: true as const };
+    }),
 
-const signOutAll = rpcMutation.handler(async ({ context }) => {
-  const principal = reportRpcResult(currentPrincipal());
-  reportRpcResult(await mediator().execute(SignOutAllCommand, { userId: principal.userId }));
-  context.resHeaders?.append("set-cookie", serializeClearedSessionCookie());
-  return { ok: true as const };
-});
+    signOutAll: rpcMutation.handler(async ({ context }) => {
+      const principal = reportRpcResult(requirePrincipal(context.callContext));
+      reportRpcResult(await app.signOutAll(context.callContext, { userId: principal.userId }));
+      context.resHeaders?.append("set-cookie", serializeClearedSessionCookie());
+      return { ok: true as const };
+    }),
 
-/** Public so clients can ask "am I signed in?" without a 401; null when anonymous. */
-const me = rpcQuery.meta({ public: true }).handler(async (): Promise<CurrentUserDTO | null> => {
-  const principal = container.resolve(RequestContext).getPrincipal();
-  if (!principal) return null;
-  return reportRpcResult(await mediator().query(GetCurrentUserQuery, { userId: principal.userId }));
-});
+    /** Public so clients can ask "am I signed in?" without a 401; null when anonymous. */
+    me: rpcQuery.meta({ public: true }).handler(async ({ context }): Promise<CurrentUserDTO | null> => {
+      const principal = context.callContext.principal;
+      if (!principal) return null;
+      return reportRpcResult(await app.getCurrentUser(context.callContext, { userId: principal.userId }));
+    }),
+  };
+}
 
-export const authRouter = { signUp, signIn, signOut, signOutAll, me };
+export type AuthRouter = ReturnType<typeof createAuthRouter>;

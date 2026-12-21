@@ -1,71 +1,83 @@
-import { type TransactionManager, injectTransactionManager } from "@app/common/db";
-import { inject, singleton } from "@app/common/di";
-import { type Cursor, pageOf } from "@app/common/pagination";
-import { sql } from "kysely";
+import type { SqlQueryBuilder } from "@app/common/db";
+import { pageOf } from "@app/common/pagination";
+import { sql, type Kysely } from "kysely";
 
-import type { UserDTO, UserPage } from "../app/user.dto";
+import type { ListUsersFilter, UserReader } from "../app/ports";
+import type { UserDTO } from "../app/user.dto";
+import { toUserDTO as domainToUserDTO } from "../app/user.mapper";
 import { roleSchema } from "../domain/rbac/permissions";
+import type { User } from "../domain/user/user";
 import { USER_TABLE, type IdentityDatabase } from "./identity.database";
 
-export type ListUsersFilter = {
-  email?: string;
-  limit: number;
-  cursor?: Cursor;
-};
-
-export interface UserReader {
-  /** Oldest first by `(created_at, id)`, optionally filtered by exact email. */
-  list(filter: ListUsersFilter): Promise<UserPage>;
-  findById(userId: string): Promise<UserDTO | undefined>;
-}
-
-export const USER_READER = Symbol.for("USER_READER");
-export const injectUserReader = () => inject(USER_READER);
-
 type UserReadRow = {
-  id: string;
-  email: string;
-  role: string;
-  created_at: Date | string;
+  readonly id: string;
+  readonly email: string;
+  readonly role: string;
+  readonly created_at: Date | string;
 };
 
-const toUserDTO = (row: UserReadRow): UserDTO => ({
+const rowToUserDTO = (row: UserReadRow): UserDTO => ({
   id: row.id,
   email: row.email,
   role: roleSchema.parse(row.role),
   createdAt: new Date(row.created_at).toISOString(),
 });
 
-@singleton()
-export class KyselyUserReader implements UserReader {
-  constructor(@injectTransactionManager() private readonly transactions: TransactionManager) {}
+/** Kysely implementation of UserReader; selects only public columns and never loads password_hash. */
+export function createKyselyUserReader(db: SqlQueryBuilder): UserReader {
+  const typedDb = db as Kysely<IdentityDatabase>;
 
-  async list({ email, limit, cursor }: ListUsersFilter): Promise<UserPage> {
-    const base = this.transactions
-      .getExecutor<IdentityDatabase>()
-      .selectFrom(USER_TABLE)
-      .select(["id", "email", "role", "created_at"])
-      .orderBy("created_at", "asc")
-      .orderBy("id", "asc")
-      .limit(limit + 1);
-    const filtered = email === undefined ? base : base.where("email", "=", email);
-    // Keyset pagination: continue strictly after the full ordering tuple of the previous page's last row.
-    const query =
-      cursor === undefined
-        ? filtered
-        : filtered.where(sql<boolean>`(created_at, id) > (${cursor.createdAt}::timestamptz, ${cursor.id}::text)`);
-    const rows = (await query.execute()) as unknown as UserReadRow[];
-    const page = pageOf(rows, limit, (row) => ({ createdAt: new Date(row.created_at).toISOString(), id: row.id }));
-    return { users: page.items.map(toUserDTO), nextCursor: page.nextCursor };
-  }
+  return {
+    async list({ email, limit, cursor }: ListUsersFilter) {
+      const base = typedDb
+        .selectFrom(USER_TABLE)
+        .select(["id", "email", "role", "created_at"])
+        .orderBy("created_at", "asc")
+        .orderBy("id", "asc")
+        .limit(limit + 1);
+      const filtered = email === undefined ? base : base.where("email", "=", email);
+      // Keyset pagination: continue strictly after the full ordering tuple of the previous page's last row.
+      const query =
+        cursor === undefined
+          ? filtered
+          : filtered.where(sql<boolean>`(created_at, id) > (${cursor.createdAt}::timestamptz, ${cursor.id}::text)`);
+      const rows = (await query.execute()) as unknown as UserReadRow[];
+      const page = pageOf(rows, limit, (row) => ({ createdAt: new Date(row.created_at).toISOString(), id: row.id }));
+      return { users: page.items.map(rowToUserDTO), nextCursor: page.nextCursor };
+    },
 
-  async findById(userId: string): Promise<UserDTO | undefined> {
-    const row = await this.transactions
-      .getExecutor<IdentityDatabase>()
-      .selectFrom(USER_TABLE)
-      .select(["id", "email", "role", "created_at"])
-      .where("id", "=", userId)
-      .executeTakeFirst();
-    return row ? toUserDTO(row as unknown as UserReadRow) : undefined;
-  }
+    async findById(userId: string): Promise<UserDTO | undefined> {
+      const row = await typedDb
+        .selectFrom(USER_TABLE)
+        .select(["id", "email", "role", "created_at"])
+        .where("id", "=", userId)
+        .executeTakeFirst();
+      return row ? rowToUserDTO(row as unknown as UserReadRow) : undefined;
+    },
+  };
+}
+
+/** In-memory UserReader for unit and contract tests, using the same ordering and keyset cursor semantics. */
+export function createMemoryUserReader(getUsers: () => Iterable<User>): UserReader {
+  return {
+    async list({ email, limit, cursor }: ListUsersFilter) {
+      const rows = [...getUsers()]
+        .filter((user) => email === undefined || user.email === email)
+        .map(domainToUserDTO)
+        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+        .filter(
+          (user) =>
+            cursor === undefined || user.createdAt > cursor.createdAt || (user.createdAt === cursor.createdAt && user.id > cursor.id),
+        );
+      const page = pageOf(rows, limit, (user) => ({ createdAt: user.createdAt, id: user.id }));
+      return { users: page.items, nextCursor: page.nextCursor };
+    },
+
+    async findById(userId: string) {
+      for (const user of getUsers()) {
+        if (user.id === userId) return domainToUserDTO(user);
+      }
+      return undefined;
+    },
+  };
 }

@@ -1,11 +1,13 @@
 # hexstack
 
-A TypeScript modular monolith template for applications with real business rules: Domain-Driven Design,
-hexagonal architecture (ports and adapters), CQRS, a transactional outbox, and cookie sessions with RBAC.
+A TypeScript modular monolith template written in Plain TS FP (immutable domain data, pure functions, `Result` error
+values, explicit dependencies and closure factories — no DI container, no mediator, no `AsyncLocalStorage`):
+Domain-Driven Design, hexagonal architecture (ports and adapters), CQRS use cases, a transactional outbox, and cookie
+sessions with RBAC.
 
 Postgres holds application data and the outbox; Redis carries BullMQ jobs and login/sign-up rate limiting.
-The repository is organized as one package per bounded context, each split into `domain`, `app`, `adapters`, `ports` and `service`, plus a `common`
-package for shared infrastructure. It ships two contexts: **todo**, a small worked example, and **identity**
+The repository is organized as one package per bounded context, each split into `domain`, `app`, `adapters`, and `ports`,
+plus a `common` package for shared infrastructure. It ships two contexts: **todo**, a small worked example, and **identity**
 (accounts, sessions, roles), which most applications reuse as is.
 
 ## Contents
@@ -71,14 +73,14 @@ There are no seed accounts, first-user promotion or public admin bootstrap endpo
 
 ```text
 apps/
-  api/                 Hono server: middleware, composition (contexts.ts), migrations (drizzle/postgres)
-  cli/                 Operator CLI (clipanion)
+  api/                 Hono server: middleware, explicit composition root (runtime.ts), migrations (drizzle/postgres)
+  cli/                 Operator CLI (clipanion) with lazy explicit composition (services.ts)
   web/                 Next.js App Router client
 packages/
   common/              Shared kernel and infrastructure, one subpath per concern (@app/common/<concern>)
   identity/            Bounded context: users, sessions, roles and permissions
   todo/                Bounded context: the worked example
-  api-contract/        The composed RPC router type and the typed client
+  api-contract/        The composed RPC router factory, its type, and the typed client
   typescript-config/   Shared tsconfig presets
 deployment/            Docker Compose for local infrastructure, container images
 docs/                  Reference documentation
@@ -88,11 +90,10 @@ Every bounded context has the same layout:
 
 ```text
 packages/<context>/src/
-  domain/      Entities, value objects, specifications, domain events, domain errors
-  app/         Commands, queries, event handlers, outbound ports (repositories, services), DTOs, mappers
-  adapters/    Implementations of the outbound ports: SQL repositories, Drizzle schema, external clients
-  ports/       Inbound adapters: RPC procedures, HTTP handlers, event subscriptions, jobs, public error projections
-  service/     The context's BoundedContext: what it registers into a process
+  domain/      Immutable domain types, branded parsers, pure transition functions, domain events, domain errors
+  app/         Outbound port types, use-case factories, event handler factories, DTOs, pure mappers, create<Context>App()
+  adapters/    Implementations of the outbound ports: Kysely & in-memory store/reader factories, Drizzle schema, external clients
+  ports/       Inbound adapter factories: RPC router, HTTP handlers, event subscriptions, jobs, public error projections
   index.ts     The package's public API
 ```
 
@@ -110,12 +111,12 @@ flowchart TD
   IDENTITY --> COMMON
 ```
 
-- Bounded contexts never import each other. What they share (the request principal, the authorization port, error
-  and event plumbing) lives in `common`.
-- Inside a context, `domain` depends on nothing but `common/ddd` and Zod; `app` depends on `domain` and on ports it
-  declares; `adapters` and `ports` depend on `app`; `service` wires them together.
-- `common` never imports a context. Contexts plug into a process through the
-  [`BoundedContext`](packages/common/src/service/bounded-context.ts) interface, and the apps list the contexts they serve.
+- Bounded contexts never import each other. What they share (`CallContext`, authorization policy, `RunInTx`, error
+  catalogs, and event plumbing) lives in `common`.
+- Inside a context, `domain` depends on nothing but `common/ddd`, `better-result`, Zod, and millstream event definitions;
+  `app` depends on `domain` and on port types it declares; `adapters` and `ports` depend on `app`.
+- `common` never imports a context. Each app's composition root (`apps/api/src/runtime.ts`, `apps/cli/src/services.ts`)
+  wires infrastructure, adapters, applications, and ports directly with plain functions — no DI container or runtime lookup.
 
 See [docs/architecture.md](docs/architecture.md) for the full description.
 
@@ -124,7 +125,7 @@ See [docs/architecture.md](docs/architecture.md) for the full description.
 The template keeps one default path so a new project starts with a small surface:
 
 - Postgres stores application data, migrations and the outbox; Redis carries BullMQ jobs and login/sign-up rate-limit buckets.
-- Contexts ship with DDD layering, CQRS use cases, a transactional outbox, cookie sessions, RBAC and public error projections.
+- Contexts ship with Plain TS FP DDD layering, explicit `CallContext` and `TxToken`, CQRS use-case functions, a transactional outbox, cookie sessions, RBAC and public error projections.
 - The web client uses the typed RPC client; the CLI covers migrations and role assignment.
 
 Deliberately not included: cache, distributed locks, object storage (local or MinIO), and OpenTelemetry export. Add them
@@ -136,9 +137,9 @@ as separate adapters or examples when a project needs them.
 | ---------------------------------------------------- | --------------------------------------------------------------------------------- |
 | [Architecture](docs/architecture.md)                 | Packages, layers, dependency rules, composition root, design decisions           |
 | [Bounded contexts](docs/bounded-contexts.md)         | Reference for `todo` and `identity`; how to add a context                         |
-| [Use cases and events](docs/use-cases-and-events.md) | Commands, queries, transactions, concurrency, in-process and outbox delivery      |
+| [Use cases and events](docs/use-cases-and-events.md) | Use-case functions, explicit transactions, concurrency, in-process and outbox delivery |
 | [Errors](docs/errors.md)                             | Error model, public projections, HTTP/RPC/BullMQ behavior                         |
-| [Persistence](docs/persistence.md)                   | Drizzle schemas, Kysely repositories, specifications, migrations, poolers         |
+| [Persistence](docs/persistence.md)                   | Drizzle schemas, Kysely stores/readers, mappers, migrations, poolers              |
 | [API](docs/api.md)                                   | RPC and REST surface, authentication of requests, web client                      |
 | [Authentication and authorization](docs/auth.md)     | Passwords, sessions, RBAC, rate limiting, deployment rules                        |
 | [Infrastructure](docs/infrastructure.md)             | Queues and scheduling, logging                                                    |

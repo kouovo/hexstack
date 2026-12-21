@@ -1,46 +1,30 @@
+import { Result } from "better-result";
 import { expect, test } from "vitest";
 
-import { TodoTitle } from "../domain/todo/todo-title.value-object";
-import { TodoEntity } from "../domain/todo/todo.entity";
-import { toTodoDTO, toTodoEntity, toTodoRecord } from "./todo.mapper";
+import { completeTodo, createTodo } from "../domain/todo/todo";
+import { parseTodoTitle } from "../domain/todo/todo-title";
+import { rowToTodo, toTodoDTO, todoToRow } from "./todo.mapper";
 
-const at = new Date("2024-01-01T00:00:00.000Z");
-function completedTodo() {
-  const todo = TodoEntity.create(TodoTitle.create("map me").unwrap(), at);
-  todo.complete(at).unwrap();
-  return todo;
-}
+const ok = <T, E>(result: Result<T, E>): T => {
+  if (Result.isError(result)) throw result.error;
+  return result.value;
+};
 
-test("toTodoRecord -> toTodoEntity round-trips every field", () => {
-  const todo = completedTodo();
-  const record = toTodoRecord(todo);
-  expect(record).toEqual({
-    id: todo.id.value,
-    title: "map me",
+test("rowToTodo and todoToRow round-trip open and completed todos", () => {
+  const at = new Date("2024-01-01T00:00:00.000Z");
+  const { todo: open } = createTodo(ok(parseTodoTitle("open item")), { at });
+  expect(rowToTodo(todoToRow(open))).toEqual(open);
+
+  const { todo: completed } = ok(completeTodo(open, at));
+  expect(rowToTodo(todoToRow(completed))).toEqual(completed);
+
+  expect(toTodoDTO(completed)).toEqual({
+    id: completed.id,
+    title: "open item",
     status: "completed",
-    completed_at: at,
-    completion_notified_at: null,
-    created_at: at,
-    updated_at: at,
-  });
-  expect(toTodoRecord(toTodoEntity(record))).toEqual(record);
-});
-
-test("toTodoEntity accepts string timestamps from the driver", () => {
-  const record = toTodoRecord(completedTodo());
-  const entity = toTodoEntity({ ...record, created_at: at.toISOString() as unknown as Date });
-  expect(entity.createdAt).toEqual(at);
-});
-
-test("toTodoDTO produces a serialisable DTO", () => {
-  const todo = completedTodo();
-  expect(toTodoDTO(todo)).toEqual({
-    id: todo.id.value,
-    title: "map me",
-    status: "completed",
-    completedAt: "2024-01-01T00:00:00.000Z",
+    completedAt: at.toISOString(),
     completionNotifiedAt: null,
-    createdAt: "2024-01-01T00:00:00.000Z",
-    updatedAt: "2024-01-01T00:00:00.000Z",
+    createdAt: at.toISOString(),
+    updatedAt: at.toISOString(),
   });
 });

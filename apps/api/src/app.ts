@@ -1,24 +1,31 @@
+import { createAppRouter } from "@app/api-contract";
 import { env } from "@app/common/env";
-import { type PublicError } from "@app/common/errors";
-import { authenticate } from "@app/identity";
-import { listTodos } from "@app/todo";
+import type { PublicError, PublicErrorCatalog } from "@app/common/errors";
+import { createAuthenticateMiddleware, type IdentityApp } from "@app/identity";
+import { createListTodosHttpHandler, type TodoApp } from "@app/todo";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { timing } from "hono/timing";
 
 import { reportHttpError } from "./http-errors";
 import { csrf } from "./middlewares/csrf";
-import { requestContext } from "./middlewares/request-context";
+import { requestContext, type AppEnv } from "./middlewares/request-context";
 import { rpc } from "./middlewares/rpc";
 
-type CreateAppOptions = {
+export type CreateAppOptions = {
+  readonly todo: TodoApp;
+  readonly identity: IdentityApp;
+  readonly publicErrors: PublicErrorCatalog;
   /** Browser origins allowed to call the API with cookies (CORS + CSRF). Defaults to CORS_ORIGINS. */
-  trustedOrigins?: readonly string[];
+  readonly trustedOrigins?: readonly string[];
 };
 
-/** HTTP composition only. DI must be registered by the caller (see index.ts), which keeps this testable. */
-export function createApp({ trustedOrigins = env.CORS_ORIGINS }: CreateAppOptions = {}) {
-  const app = new Hono();
+const getCallContext = (c: { get: (key: "callContext") => AppEnv["Variables"]["callContext"] }) => c.get("callContext");
+
+/** Pure HTTP composition: every dependency is passed explicitly, so tests create isolated apps without globals. */
+export function createApp({ todo, identity, publicErrors, trustedOrigins = env.CORS_ORIGINS }: CreateAppOptions) {
+  const app = new Hono<AppEnv>();
+  const router = createAppRouter({ todo, identity });
 
   app.use(
     "*",
@@ -30,17 +37,23 @@ export function createApp({ trustedOrigins = env.CORS_ORIGINS }: CreateAppOption
     }),
   );
   app.use("*", requestContext());
-  app.use("*", csrf({ trustedOrigins }));
-  app.use("*", authenticate());
+  app.use("*", csrf({ trustedOrigins, publicErrors }));
+  app.use(
+    "*",
+    createAuthenticateMiddleware(identity.sessions, {
+      getCallContext: (c) => c.get("callContext"),
+      setCallContext: (c, next) => c.set("callContext", next),
+    }),
+  );
   app.use("*", timing());
 
-  app.onError((error, c) => reportHttpError(c, error));
+  app.onError((error, c) => reportHttpError(c, error, publicErrors));
 
   app.notFound((c) => c.json({ _tag: "NotFoundError", message: "Not found" } satisfies PublicError, 404));
   app.get("/health", (c) => c.json({ status: "ok" }));
   // REST example, served by the todo context's HTTP port.
-  app.get("/todos", (c) => listTodos(c));
-  app.use("/rpc/*", rpc({ prefix: "/rpc" }));
+  app.get("/todos", createListTodosHttpHandler(todo, publicErrors, getCallContext));
+  app.use("/rpc/*", rpc({ prefix: "/rpc", router, publicErrors, getCallContext }));
 
   return app;
 }

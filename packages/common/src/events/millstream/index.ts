@@ -1,2 +1,2 @@
 export * from "./domain-event-pipeline";
-export * from "./register";
+export * from "./relay-plan";

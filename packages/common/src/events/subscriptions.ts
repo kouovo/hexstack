@@ -11,10 +11,6 @@ export interface EventSubscriptions {
   readonly outbox: readonly EventSubscription[];
 }
 
-export const EVENT_SUBSCRIPTIONS = Symbol.for("EVENT_SUBSCRIPTIONS");
-/** `ReadonlySet<string>` of {@link outboxEventNames}. */
-export const OUTBOX_EVENT_NAMES = Symbol.for("OUTBOX_EVENT_NAMES");
-
 export function mergeEventSubscriptions(parts: readonly Partial<EventSubscriptions>[]): EventSubscriptions {
   const merged = {
     inProcess: parts.flatMap((part) => part.inProcess ?? []),

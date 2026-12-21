@@ -1,6 +1,6 @@
 import { TaggedError } from "better-result";
 
-import type { TodoStatusValue } from "./todo-status.value-object";
+import type { TodoStatus } from "./todo-status";
 
 export class TodoIdRequiredError extends TaggedError("TodoIdRequiredError")<{ message: string }> {
   readonly kind = "validation";
@@ -44,12 +44,12 @@ export class TodoNotFoundError extends TaggedError("TodoNotFoundError")<{ todoId
 
 export class TodoModifiedConcurrentlyError extends TaggedError("TodoModifiedConcurrentlyError")<{
   todoId: string;
-  expectedStatus: TodoStatusValue;
+  expectedStatus: TodoStatus;
   message: string;
 }> {
   readonly kind = "conflict";
   readonly retryable = false;
-  constructor(args: { todoId: string; expectedStatus: TodoStatusValue }) {
+  constructor(args: { todoId: string; expectedStatus: TodoStatus }) {
     super({
       ...args,
       message: `Todo ${args.todoId} was no longer "${args.expectedStatus}" when saving; a concurrent request changed it first. This transaction was rolled back; reload and retry.`,
@@ -62,14 +62,14 @@ export type TodoError = ChangeTodoStatusError | TodoValidationError;
 
 export class TodoTransitionNotAllowedError extends TaggedError("TodoTransitionNotAllowedError")<{
   todoId: string;
-  from: TodoStatusValue;
-  to: TodoStatusValue;
+  from: TodoStatus;
+  to: TodoStatus;
   message: string;
 }> {
   readonly kind = "conflict";
   readonly retryable = false;
 
-  constructor(args: { todoId: string; from: TodoStatusValue; to: TodoStatusValue }) {
+  constructor(args: { todoId: string; from: TodoStatus; to: TodoStatus }) {
     super({
       ...args,
       message: `Cannot change todo ${args.todoId} from "${args.from}" to "${args.to}"; reload the todo before retrying.`,

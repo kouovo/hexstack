@@ -1,9 +1,15 @@
-import type { InjectionToken } from "@app/common/di";
+import type { IdentityApp } from "@app/identity";
+
+export type CliIdentityApp = {
+  readonly listUsers: (...args: Parameters<IdentityApp["listUsers"]>) => ReturnType<IdentityApp["listUsers"]>;
+  readonly assignRole: (...args: Parameters<IdentityApp["assignRole"]>) => ReturnType<IdentityApp["assignRole"]>;
+};
 
 export interface CliServices {
-  resolve<T>(token: InjectionToken<T>): Promise<T>;
+  getIdentityApp(): Promise<CliIdentityApp>;
+  close(): Promise<void>;
 }
 
 export type AppCliContext = {
-  services: CliServices;
+  readonly services: CliServices;
 };

@@ -1,10 +1,6 @@
 import postgres from "postgres";
 
-import { container, inject, instanceCachingFactory } from "../di";
 import { env } from "../env";
-
-export const DB_CLIENT = Symbol.for("DB_CLIENT");
-export const injectDBClient = () => inject(DB_CLIENT);
 
 export function requirePostgresUrl(): string {
   if (!env.POSTGRES_URL) throw new Error("POSTGRES_URL is required");
@@ -16,8 +12,7 @@ export function requireDirectPostgresUrl(): string {
   return env.POSTGRES_DIRECT_URL ?? requirePostgresUrl();
 }
 
-export function registerDBClient() {
-  container.register(DB_CLIENT, {
-    useFactory: instanceCachingFactory(() => postgres(requirePostgresUrl(), { prepare: env.POSTGRES_PREPARE })),
-  });
+/** Creates a postgres.js client from explicit connection parameters. */
+export function createPostgresClient(url = requirePostgresUrl(), options: { readonly prepare?: boolean } = {}) {
+  return postgres(url, { prepare: options.prepare ?? env.POSTGRES_PREPARE });
 }

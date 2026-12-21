@@ -1,105 +1,85 @@
 # Use cases and events
 
-- [Commands and queries](#commands-and-queries)
-- [Writing a command handler](#writing-a-command-handler)
-- [Transactions](#transactions)
+- [Use cases](#use-cases)
+- [Writing a use case](#writing-a-use-case)
+- [Transactions and outbox](#transactions-and-outbox)
 - [Concurrency](#concurrency)
 - [Domain events](#domain-events)
 - [Subscriptions](#subscriptions)
 - [Outbox delivery](#outbox-delivery)
 - [Guarantees and limits](#guarantees-and-limits)
 
-## Commands and queries
+## Use cases
 
-Use cases are [millstream](https://github.com/kouovo/millstream) request definitions: a name, a Zod schema and a
-result type. The definition is also the payload type its handler receives.
-
-```ts
-export const createTodoInput = z.object({ title: todoTitleSchema });
-export const createTodoCommand = createTodoInput.transform((input) => ({ title: TodoTitle.rehydrate(input.title) }));
-export const CreateTodoCommand = defineCommand("todo.create", createTodoCommand, {
-  permissions: { todo: ["create"] },
-}).returns<Result<TodoDTO, never>>();
-export const ListTodosQuery = defineQuery("todo.list", listTodosQuery, {
-  permissions: { todo: ["read"] },
-}).returns<Result<TodoPage, never>>();
-```
-
-The wire schema (`createTodoInput`) is what an RPC port validates; the command schema transforms the validated input
-into domain value objects, so handlers receive parsed types and never re-validate them.
-
-| Rule                                                                                                              |
-| ----------------------------------------------------------------------------------------------------------------- |
-| A command changes state; a query does not perform business writes                                                 |
-| Commands may return a `Result<DTO, ErrorUnion>` (or `Result<DTO, never>` when they cannot fail expectedly)       |
-| Handlers implement `RequestHandler<typeof Definition>` and are `@singleton()` DI classes                         |
-| Every handler of a context is listed in its `app/app.ts` with `handle(Definition, Handler)`                       |
-| Ports call `mediator.execute(Command, input)` / `mediator.query(Query, input)`, never a handler directly          |
-| The mediator validates the input against the schema (applying defaults) before the handler runs                   |
-| Every definition declares its auth (`{ permissions: … }` or `{ public: true }`); the mediator enforces it before the handler |
-
-The mediator is in-process dispatch (DI token `MEDIATOR`), not a message bus. millstream's `InvalidRequestError` and
-`HandlerNotFoundError` are not domain errors and surface as 500; transports validate input before dispatching.
-
-## Writing a command handler
-
-A write handler receives the parsed command payload (value objects, defaults applied), loads the aggregate through a
-repository interface, calls a domain method, persists, and returns an explicit `Result` DTO. The entity decides whether a
-transition is allowed and returns `Err` when it is not; the handler decides what is persisted together.
+Use cases are plain async functions built with [`createCommand` / `createQuery`](../packages/common/src/cqrs/use-case.ts):
+every use case carries a name, an auth declaration (`{ permissions }` or `{ public: true }`), an optional Zod schema
+transforming raw inputs into branded domain values, and a handler returning `Promise<Result<T, E>>`.
 
 ```ts
-const changed = await transitionTodo(this.todoRepo, this.transaction, command.todoId, (todo) => todo.complete());
-return changed.map(toTodoDTO);
+const complete = createCommand({
+  name: "todo.complete",
+  auth: { permissions: { todo: ["complete"] } },
+  policy: deps.authPolicy,
+  schema: completeTodoSchema,
+  handler: (_ctx, input) => makeCompleteTodo(commandDeps)(input),
+});
 ```
 
-The shared helper opens a transaction (`ApplicationTransactionPort`) around load → transition → conditional update,
-and never touches events. Reference:
-[complete-todo.command.ts](../packages/todo/src/app/command/complete-todo.command.ts) and
-[transition-todo.ts](../packages/todo/src/app/transition-todo.ts). Work that must not run inside
-the transaction goes before `run` (for example, [sign-up](../packages/identity/src/app/command/sign-up.command.ts)
-hashes the password first, then inserts the user and the first session atomically).
+- `withAuth` enforces the declared permissions before input parsing or business logic and returns
+  `Result.err(UnauthorizedError | ForbiddenError)` as a typed value.
+- `withParse` validates and transforms input with Zod and returns `Result.err(InvalidInputError)` on malformed input.
+- Each use case exposes `.meta = { name, kind, auth }` so the contract test verifies every use case across contexts.
+- Ports close over the typed app returned by `createTodoApp` / `createIdentityApp` directly — no mediator or DI lookup.
 
-## Transactions
+## Writing a use case
 
-`ApplicationTransactionPort.run(work, options?)` takes a callback returning `Promise<Result<T, E>>` and opens a
-transaction through the [`TransactionManager`](../packages/common/src/db/transaction.ts). An `Err` rolls the transaction
-back and is returned to the caller; a thrown exception also rolls back and propagates unchanged. The outermost
-transaction carries two hook lists, shared by every nested `run`:
+Write use cases follow **Read → Decide → Do**:
 
-| Hook           | When                                                    | On error                                     |
-| -------------- | ------------------------------------------------------- | -------------------------------------------- |
-| `beforeCommit` | Inside the transaction, after `work` (hooks may chain)   | Rolls the transaction back                   |
-| `afterCommit`  | After the outermost commit, in order; skipped on rollback | Logged and swallowed: the commit stands      |
+1. **Read (Action):** load the current state through the store using the explicit `tx: TxToken`.
+2. **Decide (Calculation):** call a pure domain function (`completeTodo(current, deps.now())`) that returns
+   `Result<{ todo, events }, DomainError>` without mutating inputs or touching I/O.
+3. **Do (Action):** persist the next state with the same `tx` and return `Result.ok({ value: next, events })`.
 
-Domain events ride on these hooks through the [`DomainEventTracker`](../packages/common/src/cqrs/domain-event-tracker.ts):
+Work that must not run inside a transaction goes before `runInTx` (for example, `makeSignUp` in
+[packages/identity/src/app/use-cases.ts](../packages/identity/src/app/use-cases.ts) rate-limits and hashes the password
+first, then inserts the user and initial session atomically inside `runInTx`).
 
-1. Every repository save method calls `tracker.track(aggregate)`. The first call in a transaction registers one
-   `beforeCommit` and one `afterCommit` hook.
-2. `beforeCommit`: collects the tracked aggregates' events (recorded up to that moment) and writes those that have
-   an outbox subscription to the outbox, in the same transaction.
-3. `afterCommit`: publishes every collected event on the in-process bus.
+## Transactions and outbox
 
-| Property         | Behavior                                                                                                         |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Rollback         | An `Err` result or any throw rolls back the writes and the outbox rows; nothing is published; an `Err` is returned and a throw propagates |
-| Nesting          | A nested `run` joins the outer one (its options are ignored); events go out once, after the outermost commit    |
-| Savepoints       | None: an outer `run` that catches an inner `Err` or throw commits the inner writes, and their events with them  |
-| No transaction   | Saving an aggregate that has events outside a transaction throws before writing                                  |
-| Broadcast errors | Logged; the committed write stands                                                                               |
-| Options          | `isolationLevel` (default `read committed`), `statementTimeoutMs`, `heavy` (uses `DB_HEAVY_STATEMENT_TIMEOUT_MS`) |
+[`createTxRunner`](../packages/common/src/db/tx-runner.ts) implements [`RunInTx`](../packages/common/src/cqrs/tx.ts):
 
-Repositories and the outbox obtain their executor from the ambient `TransactionManager`, so they cannot commit
-independently. A new repository for an aggregate root must inject the tracker (`@injectDomainEventTracker()`) and
-call `track` in every method that persists it; a conditional write tracks only when it applied
-([`updateIfStatus`](../packages/todo/src/adapters/todo.repository.ts)).
+```ts
+const changed = await deps.runInTx<Todo, ChangeTodoStatusError>(async (tx) => {
+  const current = await deps.todoStore.findById(tx, todoId);
+  if (!current) return Result.err(new TodoNotFoundError({ todoId }));
+
+  const decided = completeTodo(current, deps.now());
+  if (Result.isError(decided)) return Result.err(decided.error);
+
+  const updated = await deps.todoStore.updateIfStatus(tx, decided.value.todo, current.status);
+  if (!updated) return Result.err(new TodoModifiedConcurrentlyError({ todoId, expectedStatus: current.status }));
+
+  return Result.ok({ value: decided.value.todo, events: decided.value.events });
+});
+```
+
+1. `runInTx` opens a Kysely transaction and mints an opaque `TxToken` passed explicitly to `work(tx)`.
+2. Store methods unwrap the token inside `adapters/` via `unwrapKyselyTx<ContextDatabase>(tx)` — callers outside a
+   transaction cannot call transactional write methods at compile time.
+3. If `work` returns `Result.ok({ value, events })`, `createTxRunner` filters `events` against `durableEventNames` and
+   appends them to `millstream_queue_outbox` **on the same Kysely transaction** before commit.
+4. If `work` returns `Result.err(e)` or throws (including an outbox write failure), Kysely rolls back all writes and
+   nothing is broadcast; `Result.err(e)` is returned unchanged, throws propagate unchanged.
+5. After commit succeeds, `createTxRunner` calls `publishInProcess(events)` outside the transaction. Failures are logged
+   and swallowed so committed writes stand.
 
 ## Concurrency
 
-Domain guards are checked against the state that was read. Two requests can read the same `open` todo, so the
-todo repository writes with a conditional update ([`updateIfStatus`](../packages/todo/src/adapters/todo.repository.ts)):
-the row changes only if its status is still the one that was read. The losing request returns
-`Err(TodoModifiedConcurrentlyError)` (409) and rolls back. Concurrent sign-ups with the same email are rejected by the
-unique index (`EmailAlreadyRegisteredError`, 409). There is no generic version column.
+Domain guards are checked against the state that was read. Two requests can read the same `open` todo, so `TodoStore`
+writes with a conditional update (`updateIfStatus(tx, next, expectedStatus)`): the row changes only if its stored status
+still matches. The losing request returns `Err(TodoModifiedConcurrentlyError)` (409) and rolls back. Concurrent sign-ups
+with the same email are rejected by the unique index (`EmailAlreadyRegisteredError`, 409). There is no generic version
+column.
 
 ## Domain events
 
@@ -112,29 +92,31 @@ export const TodoCompletedEvent = defineEvent(
 );
 ```
 
-- The wire name is the topic, the outbox row's destination and part of every BullMQ job id. Never rename it; publish a
+- The wire name is the topic, the outbox row's destination, and part of every BullMQ job id. Never rename it; publish a
   new version instead.
-- Entities record events with `this.addDomainEvent(Event, payload)`. The event id (message uuid) is fixed at that
-  moment and is the same on every transport.
-- Payloads are validated when published and again when consumed. They cross every boundary as JSON; the schema
-  restores types (`z.coerce.date()` restores `Date`).
-- Domain events are internal. Publish a dedicated integration event through a durable adapter if another system must
-  consume a fact.
+- Pure domain functions construct events with `createDomainEvent(Event, payload)`. The event id (message uuid) is fixed
+  at creation time and stays identical across every transport.
+- Payloads are validated when published and again when consumed; schemas restore types (`z.coerce.date()`).
 
 ## Subscriptions
 
-Each context declares its subscriptions in `ports/events.ts`:
+Each context exports a factory in `ports/events.ts` returning function-based `EventSubscriptions`:
 
 ```ts
-export const TODO_SUBSCRIPTIONS = {
-  inProcess: [subscribe(TodoCreatedEvent, "todo.created.log", TodoCreatedLogEventHandler) /* … */],
-  outbox: [subscribe(TodoCompletedEvent, "todo.notify-completed", NotifyTodoCompletedEventHandler)],
-} satisfies EventSubscriptions;
+export function createTodoSubscriptions(deps: TodoSubscriptionDeps): EventSubscriptions {
+  return {
+    inProcess: [
+      subscribe(TodoCreatedEvent, "todo.created.log", createTodoCreatedLogHandler()),
+      subscribe(TodoCompletedEvent, "todo.completed.log", createTodoCompletedLogHandler()),
+      subscribe(TodoArchivedEvent, "todo.archived.log", createTodoArchivedLogHandler()),
+    ],
+    outbox: [subscribe(TodoCompletedEvent, "todo.notify-completed", createNotifyTodoCompletedHandler(deps.todoStore))],
+  };
+}
 ```
 
-A handler implements [`EventHandler<Payload>`](../packages/common/src/events/subscription.ts):
-`handle(event, meta)`, where `meta.id` is the event id. `registerApplication` merges the subscriptions of all
-contexts; a duplicate name fails at startup.
+A handler is a plain function `(event, meta) => Promise<void> | void`, where `meta.id` is the event id.
+`mergeEventSubscriptions` rejects duplicate names at startup.
 
 |            | `inProcess`                                                                              | `outbox`                                                                                    |
 | ---------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -142,16 +124,13 @@ contexts; a duplicate name fails at startup.
 | How        | [In-process bus](../packages/common/src/events/in-process-event-bus.ts): `MemoryPubSub`, all handlers in parallel | Outbox row → relay → one BullMQ job per subscription → [worker](../packages/common/src/events/outbox-workers.ts) |
 | Guarantee  | Best effort: a failure is logged and dropped; process death loses it                     | At least once: handlers must be idempotent; BullMQ owns attempts, backoff, failed jobs      |
 | Context    | No request context, no transaction                                                       | No request context, no transaction                                                          |
-| Use for    | Logging, best-effort broadcasts                                                            | Side effects that must happen                                                               |
-
-Moving a handler from one list to the other changes its delivery. Fan-out is one `subscribe` per handler. Only events
-that have at least one outbox subscription are written to the outbox; every event is published in process.
+| Use for    | Logging, best-effort broadcasts                                                          | Side effects that must happen                                                               |
 
 ## Outbox delivery
 
 ```mermaid
 sequenceDiagram
-  participant H as Command handler
+  participant H as Use-case + TxRunner
   participant DB as Postgres
   participant R as Outbox relay
   participant Q as BullMQ
@@ -159,24 +138,22 @@ sequenceDiagram
 
   H->>DB: business write + INSERT millstream_queue_outbox (one transaction)
   R->>DB: claim one row (FOR UPDATE SKIP LOCKED)
+  R->>R: planOutboxDelivery(topic, messages, routes)
   R->>Q: add job <subscription>__<event id> per outbox subscription
   R->>DB: DELETE row, COMMIT
   Q->>W: job { eventId, correlationId, payload }
-  W->>W: parse payload with the event schema, call the handler
+  W->>W: parse payload with the event schema, call handler(event, meta)
 ```
 
-| Component                                                                                        | Behavior                                                                                                               |
-| ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| [Outbox writer](../packages/common/src/db/domain-event-outbox.ts)                                 | millstream `EventBus` over a forwarder publisher; writes envelopes to `millstream_queue_outbox` in the ambient transaction |
-| [Relay](../packages/common/src/events/millstream/domain-event-pipeline.ts)                        | Runs in every API replica; polls every `OUTBOX_POLL_INTERVAL_MS`; started and stopped by [apps/api/src/index.ts](../apps/api/src/index.ts) |
-| Jobs                                                                                             | Queue = subscription name; job id `<name>__<event id>`; `DOMAIN_EVENT_JOB_ATTEMPTS` with exponential `DOMAIN_EVENT_JOB_BACKOFF_MS` |
-| [Workers](../packages/common/src/events/outbox-workers.ts)                                         | One per outbox subscription, registered by `registerJobs()`                                                           |
-| Unknown events                                                                                   | A row whose event has no outbox subscription in this process (rolling deploy) stays in the outbox and is retried        |
-| Redis down                                                                                       | The relay's producer has no offline queue: the enqueue fails, the row stays, and the relay retries after 1 s          |
-| Failures                                                                                         | The job handler returns `Result`: a non-retryable `Err(DomainError)` fails the job permanently; a retryable `Err` or thrown exception retries; exhausted jobs stay in the failed set |
-
-Rows exist only until BullMQ accepts the jobs; there is no cleanup job. Renaming an outbox subscription starts a new,
-empty queue: drain the old one first.
+- [Outbox writer](../packages/common/src/db/millstream.ts): `appendOutboxEvents(tx, events)` writes envelopes directly on
+  the active Kysely transaction.
+- [Relay planning](../packages/common/src/events/millstream/relay-plan.ts): pure `planOutboxDelivery()` maps topics and
+  messages to deterministic job descriptors (`<name>__<eventId>`) or flags unknown events for deferral.
+- [Relay shell](../packages/common/src/events/millstream/domain-event-pipeline.ts): `createMillstreamDomainEventPipeline`
+  runs in every API replica, polls every `OUTBOX_POLL_INTERVAL_MS`, keeps unknown events in the outbox during rolling
+  deploys, and retries after 1 s when Redis is down.
+- [Workers](../packages/common/src/events/outbox-workers.ts): `registerOutboxWorkers` registers one BullMQ worker per
+  outbox subscription.
 
 ## Guarantees and limits
 
@@ -184,5 +161,4 @@ empty queue: drain the old one first.
   deduplicates by job id only while the job is retained (1,000 completed, 5,000 failed).
 - There is no ordering guarantee across replicas or retries.
 - After relay, jobs live only in Redis. Run Redis with persistence and `maxmemory-policy noeviction`.
-- The outbox closes the gap between a commit and a publish; it is not exactly-once. The example consumer is effectively
-  once because its write is conditional. External effects (mail, payments) need their own idempotency key; use `meta.id`.
+- External effects (mail, payments) need their own idempotency key; use `meta.id`.

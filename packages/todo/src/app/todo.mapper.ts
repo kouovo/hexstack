@@ -1,45 +1,75 @@
-import type { TodoRecord } from "../adapters/todo.repository";
-import { TodoId } from "../domain/todo/todo-id.value-object";
-import { TodoStatus } from "../domain/todo/todo-status.value-object";
-import { TodoTitle } from "../domain/todo/todo-title.value-object";
-import { TodoEntity } from "../domain/todo/todo.entity";
+import type { Todo } from "../domain/todo/todo";
+import { asTodoId } from "../domain/todo/todo-id";
+import { parseTodoStatus } from "../domain/todo/todo-status";
+import { asTodoTitle } from "../domain/todo/todo-title";
 import type { TodoDTO } from "./todo.dto";
+
+/** Stored shape of a todo row. */
+export interface TodoRecord {
+  readonly id: string;
+  readonly title: string;
+  readonly status: string;
+  readonly completed_at: Date | null;
+  readonly completion_notified_at: Date | null;
+  readonly created_at: Date;
+  readonly updated_at: Date;
+}
 
 // Drivers may hand back timestamps as strings; normalise on the way in.
 const toDate = (value: Date | string): Date => new Date(value);
 const toNullableDate = (value: Date | string | null): Date | null => (value === null ? null : new Date(value));
 
-export function toTodoEntity(record: TodoRecord): TodoEntity {
-  return TodoEntity.rehydrate({
-    id: TodoId.rehydrate(record.id),
-    title: TodoTitle.rehydrate(record.title),
-    status: TodoStatus.create(record.status).unwrap("Stored todo status must be a known status"),
-    completedAt: toNullableDate(record.completed_at),
-    completionNotifiedAt: toNullableDate(record.completion_notified_at),
+export function rowToTodo(record: TodoRecord): Todo {
+  const status = parseTodoStatus(record.status).unwrap("Stored todo status must be a known status");
+  const base = {
+    id: asTodoId(record.id),
+    title: asTodoTitle(record.title),
     createdAt: toDate(record.created_at),
     updatedAt: toDate(record.updated_at),
-  });
+  };
+
+  switch (status) {
+    case "open":
+      return { ...base, status: "open" };
+    case "completed": {
+      const completedAt = toNullableDate(record.completed_at);
+      if (!completedAt) throw new Error(`Corrupt todo row ${record.id}: completed status without completed_at`);
+      return {
+        ...base,
+        status: "completed",
+        completedAt,
+        completionNotifiedAt: toNullableDate(record.completion_notified_at),
+      };
+    }
+    case "archived":
+      return {
+        ...base,
+        status: "archived",
+        completedAt: toNullableDate(record.completed_at),
+        completionNotifiedAt: toNullableDate(record.completion_notified_at),
+      };
+  }
 }
 
-export function toTodoRecord(todo: TodoEntity): TodoRecord {
+export function todoToRow(todo: Todo): TodoRecord {
   return {
-    id: todo.id.value,
-    title: todo.title.value,
-    status: todo.status.value,
-    completed_at: todo.completedAt,
-    completion_notified_at: todo.completionNotifiedAt,
+    id: todo.id,
+    title: todo.title,
+    status: todo.status,
+    completed_at: todo.status === "open" ? null : todo.completedAt,
+    completion_notified_at: todo.status === "open" ? null : todo.completionNotifiedAt,
     created_at: todo.createdAt,
     updated_at: todo.updatedAt,
   };
 }
 
-export function toTodoDTO(todo: TodoEntity): TodoDTO {
+export function toTodoDTO(todo: Todo): TodoDTO {
   return {
-    id: todo.id.value,
-    title: todo.title.value,
-    status: todo.status.value,
-    completedAt: todo.completedAt?.toISOString() ?? null,
-    completionNotifiedAt: todo.completionNotifiedAt?.toISOString() ?? null,
+    id: todo.id,
+    title: todo.title,
+    status: todo.status,
+    completedAt: todo.status === "open" ? null : (todo.completedAt?.toISOString() ?? null),
+    completionNotifiedAt: todo.status === "open" ? null : (todo.completionNotifiedAt?.toISOString() ?? null),
     createdAt: todo.createdAt.toISOString(),
     updatedAt: todo.updatedAt.toISOString(),
   };

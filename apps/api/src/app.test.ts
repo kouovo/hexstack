@@ -1,120 +1,65 @@
-import { registerApplication } from "@app/common/bootstrap";
-import { APPLICATION_TRANSACTION_PORT } from "@app/common/cqrs";
-import { FakeApplicationTransaction } from "@app/common/cqrs/testing";
-import { container } from "@app/common/di";
-import { DOMAIN_EVENT_OUTBOX } from "@app/common/events";
-import { pageOf } from "@app/common/pagination";
+import { createSharedPolicies } from "@app/common/bootstrap";
+import { createFakeTxRunner } from "@app/common/cqrs/testing";
 import {
-  identityContext,
-  type SessionRepository,
-  type UserReader,
-  type UserRepository,
-  PASSWORD_HASHER,
-  RATE_LIMITER,
+  asPasswordHash,
+  changeUserRole,
+  createIdentityApp,
+  createMemorySessionStore,
+  createMemoryUserReader,
+  createMemoryUserStore,
+  IDENTITY_PUBLIC_ERRORS,
+  identityPermissionDeclaration,
+  RateLimiterUnavailableError,
+  revealPassword,
+  revealPasswordHash,
+  type Password,
+  type PasswordHash,
   type RateLimiter,
-  SESSION_REPO,
-  USER_READER,
-  USER_REPO,
 } from "@app/identity";
-import { type Password, PasswordHash, SessionEntity, type UserEntity, UserRole, RateLimiterUnavailableError } from "@app/identity";
-import { type TodoReader, type TodoRepository, TODO_READER, TODO_REPO, todoContext } from "@app/todo";
-import type { TodoEntity } from "@app/todo";
+import {
+  createMemoryTodoReader,
+  createMemoryTodoStore,
+  createTodoApp,
+  TODO_OUTBOX_EVENTS,
+  TODO_PUBLIC_ERRORS,
+  todoPermissionDeclaration,
+} from "@app/todo";
 import { Result } from "better-result";
-import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import { createApp } from "./app";
 
-// Real Hono -> authentication -> oRPC -> CQRS -> SessionService, with in-memory port adapters.
-const todos = new Map<string, TodoEntity>();
-const users = new Map<string, UserEntity>();
-const sessions = new Map<string, SessionEntity>();
-const consume = vi.fn<RateLimiter["consume"]>(async () => Result.ok(true));
-const todoRepo: TodoRepository = {
-  insert: async (todo) => void todos.set(todo.id.value, todo),
-  findOne: async (spec) => [...todos.values()].find((todo) => spec.isSatisfiedBy(todo)),
-  updateIfStatus: async () => true,
-  markCompletionNotified: async () => true,
-};
-const todoReader: TodoReader = {
-  list: async ({ status, limit, cursor }) => {
-    const rows = [...todos.values()]
-      .filter((todo) => status === undefined || todo.status.value === status)
-      .map((todo) => ({
-        id: todo.id.value,
-        title: todo.title.value,
-        status: todo.status.value,
-        completedAt: todo.completedAt?.toISOString() ?? null,
-        completionNotifiedAt: todo.completionNotifiedAt?.toISOString() ?? null,
-        createdAt: todo.createdAt.toISOString(),
-        updatedAt: todo.updatedAt.toISOString(),
-      }))
-      .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
-      .filter(
-        (todo) => cursor === undefined || todo.createdAt < cursor.createdAt || (todo.createdAt === cursor.createdAt && todo.id < cursor.id),
-      );
-    const page = pageOf(rows, limit, (todo) => ({ createdAt: todo.createdAt, id: todo.id }));
-    return { todos: page.items, nextCursor: page.nextCursor };
-  },
-};
-const userRepo: UserRepository = {
-  insert: async (user) => {
-    users.set(user.id.value, user);
-    return Result.ok();
-  },
-  update: async (user) => void users.set(user.id.value, user),
-  findOne: async (spec) => [...users.values()].find((user) => spec.isSatisfiedBy(user)),
-};
-const userReader: UserReader = {
-  list: async ({ email, limit, cursor }) => {
-    const rows = [...users.values()]
-      .filter((user) => email === undefined || user.email.value === email)
-      .map((user) => ({ id: user.id.value, email: user.email.value, role: user.role.value, createdAt: user.createdAt.toISOString() }))
-      .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
-      .filter(
-        (user) => cursor === undefined || user.createdAt > cursor.createdAt || (user.createdAt === cursor.createdAt && user.id > cursor.id),
-      );
-    const page = pageOf(rows, limit, (user) => ({ createdAt: user.createdAt, id: user.id }));
-    return { users: page.items, nextCursor: page.nextCursor };
-  },
-  findById: async (id) => {
-    const user = users.get(id);
-    return user
-      ? { id: user.id.value, email: user.email.value, role: user.role.value, createdAt: user.createdAt.toISOString() }
-      : undefined;
-  },
-};
-const sessionRepo: SessionRepository = {
-  findById: async (id) => sessions.get(id),
-  insert: async (session) => void sessions.set(session.id.value, session),
-  update: async (session) => void sessions.set(session.id.value, session),
-  delete: async (id) => void sessions.delete(id),
-  deleteByUserId: async (id) => {
-    for (const [key, session] of sessions) if (session.userId.equals(id)) sessions.delete(key);
-  },
-  deleteExpired: async () => 0,
-};
-
-beforeAll(() => {
-  container.register(TODO_REPO, { useValue: todoRepo });
-  container.register(TODO_READER, { useValue: todoReader });
-  container.register(USER_REPO, { useValue: userRepo });
-  container.register(USER_READER, { useValue: userReader });
-  container.register(SESSION_REPO, { useValue: sessionRepo });
-  container.register(PASSWORD_HASHER, {
-    useValue: {
-      hash: async (password: Password) => PasswordHash.rehydrate(`$fake$${password.reveal()}`),
-      verify: async (hash: PasswordHash, candidate: string) => hash.value === `$fake$${candidate}`,
-    },
-  });
-  container.register(RATE_LIMITER, { useValue: { consume } });
-  container.register(DOMAIN_EVENT_OUTBOX, { useValue: { publishMany: async () => [] } });
-  container.register(APPLICATION_TRANSACTION_PORT, { useValue: new FakeApplicationTransaction() });
-  registerApplication([identityContext, todoContext]);
+// Real Hono -> authentication -> oRPC -> Use cases -> SessionService, with in-memory adapters and no globals.
+const { authPolicy, publicErrors } = createSharedPolicies({
+  permissions: [identityPermissionDeclaration, todoPermissionDeclaration],
+  publicErrors: [IDENTITY_PUBLIC_ERRORS, TODO_PUBLIC_ERRORS],
 });
+const todoStore = createMemoryTodoStore();
+const todoReader = createMemoryTodoReader(() => todoStore.rows.values());
+const userStore = createMemoryUserStore();
+const userReader = createMemoryUserReader(() => userStore.rows.values());
+const sessionStore = createMemorySessionStore();
+const consume = vi.fn<RateLimiter["consume"]>(async () => Result.ok(true));
+const runInTx = createFakeTxRunner({ durableEventNames: new Set(TODO_OUTBOX_EVENTS) });
+
+const todo = createTodoApp({ todoStore, todoReader, runInTx, authPolicy });
+const identity = createIdentityApp({
+  userStore,
+  userReader,
+  sessionStore,
+  hasher: {
+    hash: async (password: Password) => asPasswordHash(`$fake$${revealPassword(password)}`),
+    verify: async (hash: PasswordHash, candidate: string) => revealPasswordHash(hash) === `$fake$${candidate}`,
+  },
+  rateLimiter: { consume },
+  runInTx,
+  authPolicy,
+});
+
 beforeEach(() => {
-  todos.clear();
-  users.clear();
-  sessions.clear();
+  todoStore.rows.clear();
+  userStore.rows.clear();
+  sessionStore.rows.clear();
   consume.mockReset().mockResolvedValue(Result.ok(true));
 });
 
@@ -124,7 +69,7 @@ const rpcErrorBody = async (res: Response) => {
   expect(json.data).not.toHaveProperty("code");
   return json;
 };
-const app = createApp({ trustedOrigins: [WEB_ORIGIN] });
+const app = createApp({ todo, identity, publicErrors, trustedOrigins: [WEB_ORIGIN] });
 const post = (path: string, json?: unknown, headers: Record<string, string> = {}) =>
   app.request(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ json }) });
 const ada = { email: "ada@example.com", password: "correct horse" };
@@ -137,18 +82,14 @@ async function signUp() {
 
 function requireRefresh(cookie: string) {
   const id = cookie.slice("__Host-app_session=".length).split(".")[0]!;
-  const session = sessions.get(id)!;
-  sessions.set(
-    id,
-    SessionEntity.rehydrate({
-      id: session.id,
-      userId: session.userId,
-      secretHash: session.secretHash,
-      expiresAt: session.expiresAt,
-      createdAt: session.createdAt,
-      refreshedAt: new Date(Date.now() - 2 * 3600_000),
-    }),
-  );
+  const session = sessionStore.rows.get(id)!;
+  sessionStore.rows.set(id, { ...session, refreshedAt: new Date(Date.now() - 2 * 3600_000) });
+}
+
+function setOnlyUserRole(role: "admin" | "member" | "viewer") {
+  const user = [...userStore.rows.values()][0]!;
+  const { user: updated } = changeUserRole(user, role);
+  userStore.rows.set(updated.id, updated);
 }
 
 // No secrets are ever part of a public DTO, regardless of the route.
@@ -169,15 +110,15 @@ describe("todo use cases over HTTP", () => {
     expect(listed.status).toBe(200);
     expect(listed.headers.get("content-type")).toContain("application/json");
     const body = (await listed.json()) as { todos: { title: string; status: string }[]; nextCursor: string | null };
-    expect(body.todos.map((todo) => todo.title)).toEqual(expect.arrayContaining(["leave this open", "ship the rest example"]));
+    expect(body.todos.map((t) => t.title)).toEqual(expect.arrayContaining(["leave this open", "ship the rest example"]));
     expect(body.todos).toHaveLength(2);
-    expect(body.todos.every((todo) => todo.status === "open")).toBe(true);
+    expect(body.todos.every((t) => t.status === "open")).toBe(true);
     expectNoSecrets(body);
 
     expect((await app.request("/todos?status=nope", { headers: { cookie } })).status).toBe(400);
     expect((await app.request("/todos?limit=0", { headers: { cookie } })).status).toBe(400);
     expect((await app.request("/todos?cursor=nope", { headers: { cookie } })).status).toBe(400);
-    [...users.values()][0]!.changeRole(UserRole.create("viewer").unwrap());
+    setOnlyUserRole("viewer");
     expect((await app.request("/todos", { headers: { cookie } })).status).toBe(200);
   });
 
@@ -186,11 +127,10 @@ describe("todo use cases over HTTP", () => {
     const cookie = await signUp();
     const created = await post("/rpc/todo/create", { title: "over http" }, { cookie });
     expect(created.status).toBe(200);
-    const { json: todo } = (await created.json()) as { json: { id: string; status: string } };
-    expect(todo.status).toBe("open");
-    expect((await post("/rpc/todo/complete", { todoId: todo.id }, { cookie })).status).toBe(200);
-    // Thrown domain errors are mapped centrally to 409 with a stable tag.
-    const again = await post("/rpc/todo/complete", { todoId: todo.id }, { cookie });
+    const { json: createdTodo } = (await created.json()) as { json: { id: string; status: string } };
+    expect(createdTodo.status).toBe("open");
+    expect((await post("/rpc/todo/complete", { todoId: createdTodo.id }, { cookie })).status).toBe(200);
+    const again = await post("/rpc/todo/complete", { todoId: createdTodo.id }, { cookie });
     expect(again.status).toBe(409);
     expect((await rpcErrorBody(again)).data).toMatchObject({ _tag: "TodoTransitionNotAllowedError" });
   });
@@ -204,7 +144,7 @@ describe("cookie sessions", () => {
       /^__Host-app_session=[\w-]+\.[\w-]+; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+; Secure$/,
     );
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect([...users.values()][0]!.role.value).toBe("member");
+    expect([...userStore.rows.values()][0]!.role).toBe("member");
     expectNoSecrets(await res.json());
     const me = await app.request("/rpc/auth/me", { headers: { cookie: cookieFrom(res) } });
     expect(await me.json()).toMatchObject({ json: { user: { email: ada.email, role: "member" } } });
@@ -253,20 +193,10 @@ describe("cookie sessions", () => {
     const invalid = await app.request("/rpc/todo/list", { headers: { cookie: tampered } });
     expect(invalid.status).toBe(401);
     expect(invalid.headers.get("set-cookie")).toContain("Max-Age=0");
-    const [id, session] = [...sessions.entries()][0]!;
-    sessions.set(
-      id,
-      SessionEntity.rehydrate({
-        id: session.id,
-        userId: session.userId,
-        secretHash: session.secretHash,
-        expiresAt: new Date(0),
-        refreshedAt: session.refreshedAt,
-        createdAt: session.createdAt,
-      }),
-    );
+    const [id, session] = [...sessionStore.rows.entries()][0]!;
+    sessionStore.rows.set(id, { ...session, expiresAt: new Date(0) });
     expect((await app.request("/rpc/todo/list", { headers: { cookie } })).status).toBe(401);
-    expect(sessions.size).toBe(0);
+    expect(sessionStore.rows.size).toBe(0);
   });
 
   test("sliding refresh updates the cookie, including on oRPC responses", async () => {
@@ -303,17 +233,17 @@ describe("cookie sessions", () => {
     expect(out.headers.get("set-cookie")).toContain("Max-Age=0");
     expect((await app.request("/rpc/todo/list", { headers: { cookie } })).status).toBe(401);
     expect((await post("/rpc/auth/signOutAll", undefined, { cookie: other })).status).toBe(200);
-    expect(sessions.size).toBe(0);
+    expect(sessionStore.rows.size).toBe(0);
   });
 
   test("a role change affects the very next request, without reissuing the session", async () => {
     const cookie = await signUp();
     expect((await app.request("/rpc/user/list", { headers: { cookie } })).status).toBe(403);
-    [...users.values()][0]!.changeRole(UserRole.create("admin").unwrap());
+    setOnlyUserRole("admin");
     const res = await app.request("/rpc/user/list", { headers: { cookie } });
     expect(res.status).toBe(200);
     expectNoSecrets(await res.json());
-    [...users.values()][0]!.changeRole(UserRole.create("viewer").unwrap());
+    setOnlyUserRole("viewer");
     expect((await post("/rpc/todo/create", { title: "nope" }, { cookie })).status).toBe(403);
   });
 });
@@ -325,7 +255,7 @@ describe("CSRF", () => {
       const res = await post("/rpc/auth/signUp", ada, { origin });
       expect(res.status).toBe(403);
       expect(await res.json()).toEqual({ _tag: "ForbiddenError", message: "Cross-site request blocked" });
-      expect(users.size).toBe(0);
+      expect(userStore.rows.size).toBe(0);
     },
   );
 
@@ -338,9 +268,9 @@ describe("CSRF", () => {
   test("GET cannot invoke mutations (oRPC needs StrictGetMethodPlugin, route metadata alone is insufficient)", async () => {
     const data = encodeURIComponent(JSON.stringify({ json: ada }));
     expect((await app.request(`/rpc/auth/signUp?data=${data}`)).status).toBe(405);
-    expect(users.size).toBe(0);
+    expect(userStore.rows.size).toBe(0);
     const cookie = await signUp();
     expect((await app.request("/rpc/auth/signOut", { headers: { cookie } })).status).toBe(405);
-    expect(sessions.size).toBe(1);
+    expect(sessionStore.rows.size).toBe(1);
   });
 });

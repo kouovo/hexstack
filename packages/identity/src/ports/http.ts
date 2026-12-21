@@ -1,28 +1,37 @@
-import { requestContextStorage } from "@app/common/context";
-import { container } from "@app/common/di";
+import type { CallContext } from "@app/common/context";
+import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 
-import { SessionService } from "../app/session.service";
+import type { SessionService } from "../app/session.service";
 import { readSessionToken, serializeClearedSessionCookie, serializeSessionCookie, SESSION_COOKIE_NAME } from "./session-cookie";
 
 /**
  * Never rejects: each procedure decides (secure by default, `public: true` opts out). The role is read from the
  * user row on every request, so role changes apply immediately.
  */
-export const authenticate = () =>
-  createMiddleware(async (c, next) => {
+export function createAuthenticateMiddleware(
+  sessions: Pick<SessionService, "validate">,
+  accessors: {
+    readonly getCallContext: (c: Context) => CallContext;
+    readonly setCallContext: (c: Context, next: CallContext) => void;
+  },
+) {
+  return createMiddleware(async (c, next) => {
     // Never cache identity-dependent RPC responses or responses carrying Set-Cookie.
     c.header("cache-control", "no-store");
     let pendingCookie: string | undefined;
     const token = readSessionToken(c.req.header("cookie"));
     if (token) {
-      const result = await container.resolve(SessionService).validate(token);
-      const store = requestContextStorage.getStore();
-      if (result && store) {
-        store.principal = { userId: result.user.id, sessionId: result.session.id.value, role: result.user.role };
+      const result = await sessions.validate(token);
+      if (result) {
+        const current = accessors.getCallContext(c);
+        accessors.setCallContext(c, {
+          ...current,
+          principal: { userId: result.user.id, sessionId: result.session.id, role: result.user.role },
+        });
         // Sliding expiry: the row was extended, so extend the cookie too.
         if (result.refreshed) pendingCookie = serializeSessionCookie(token, result.session.expiresAt);
-      } else if (!result) {
+      } else {
         // Expired, revoked or forged: drop it so the browser stops sending it.
         pendingCookie = serializeClearedSessionCookie();
       }
@@ -33,3 +42,4 @@ export const authenticate = () =>
       c.header("set-cookie", pendingCookie, { append: true });
     }
   });
+}

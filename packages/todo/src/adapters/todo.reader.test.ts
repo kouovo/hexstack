@@ -3,26 +3,26 @@ import { decodeCursor } from "@app/common/pagination";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 
 import { TODO_TABLE } from "./todo.database";
-import { KyselyTodoReader } from "./todo.reader";
+import { createKyselyTodoReader } from "./todo.reader";
 
-let db: TestDatabase;
-let reader: KyselyTodoReader;
+let testDb: TestDatabase;
+let reader: ReturnType<typeof createKyselyTodoReader>;
 
 beforeAll(async () => {
-  db = await createTestDatabase();
-  reader = new KyselyTodoReader(db.transactions);
+  testDb = await createTestDatabase();
+  reader = createKyselyTodoReader(testDb.db);
 }, 30_000);
 beforeEach(async () => {
-  await db.pglite.exec(`DELETE FROM ${TODO_TABLE};`);
+  await testDb.pglite.exec(`DELETE FROM ${TODO_TABLE};`);
 });
 afterAll(async () => {
-  await db?.close();
+  await testDb?.close();
 });
 
 const at = (second: number) => new Date(Date.UTC(2024, 0, 1, 0, 0, second));
 
 async function insertTodo(id: string, title: string, status: string, createdAt: Date) {
-  await db.queryBuilder
+  await testDb.db
     .insertInto(TODO_TABLE)
     .values({
       id,

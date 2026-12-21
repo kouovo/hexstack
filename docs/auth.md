@@ -26,7 +26,7 @@ this template's own.
 
 | Property            | Value                                                                                                  |
 | ------------------- | ------------------------------------------------------------------------------------------------------ |
-| Policy              | 8–100 printable ASCII characters, no leading/trailing space, no composition rules ([`Password`](../packages/identity/src/domain/user/password.value-object.ts)) |
+| Policy              | 8–100 printable ASCII characters, no leading/trailing space, no composition rules ([`password.ts`](../packages/identity/src/domain/user/password.ts)) |
 | Hash                | Argon2id via native `node:crypto.argon2`: 16 MiB, 3 passes, parallelism 1, 16-byte salt, 32-byte tag   |
 | Format              | PHC string; parameters are read back on verify; tags compared in constant time                        |
 | Type boundary       | `PasswordHasher.hash(Password): Promise<PasswordHash>`; a new password cannot be hashed without passing the policy |
@@ -53,13 +53,13 @@ together with the parameters.
 A cookie set by sign-in or sign-out in the same response takes precedence over a pending sliding refresh.
 Identity-dependent responses carry `Cache-Control: no-store`.
 
-Code: [SessionService](../packages/identity/src/app/session.service.ts),
-[session-cookie.ts](../packages/identity/src/ports/session-cookie.ts), [authenticate()](../packages/identity/src/ports/http.ts).
+Code: [session.service.ts](../packages/identity/src/app/session.service.ts),
+[session-cookie.ts](../packages/identity/src/ports/session-cookie.ts), [createAuthenticateMiddleware](../packages/identity/src/ports/http.ts).
 
 ## Authorization
 
 Permissions are `resource → actions`. Each bounded context declares the resources it owns and which roles get which
-actions; `registerApplication()` composes every context's declaration into one `AuthorizationPolicy` at startup and
+actions; `createSharedPolicies()` composes every context's declaration into one `AuthorizationPolicy` at startup and
 rejects duplicate resources, unknown actions and unknown roles:
 
 - [identity's permissions.ts](../packages/identity/src/domain/rbac/permissions.ts) declares the role names and the
@@ -78,14 +78,14 @@ Checking is context-independent ([`@app/common/auth`](../packages/common/src/aut
 
 | Function / port                 | Behavior                                                                                 |
 | ------------------------------- | ---------------------------------------------------------------------------------------- |
-| `currentPrincipal()`            | `Result` with the request's principal; `Err(UnauthorizedError)` (401) when anonymous |
-| `authorize(required)`           | `currentPrincipal()` plus the permission check; an undeclared requirement is denied (403); `Err(ForbiddenError)` when lacking |
-| `AuthorizationPolicy` port      | `roleHasPermissions(role, required)` and `effectivePermissions(role)`, composed by `registerApplication()` |
+| `requirePrincipal(ctx)`         | `Result` with `ctx.principal`; `Err(UnauthorizedError)` (401) when anonymous             |
+| `authorize(policy, ctx, req)`   | `requirePrincipal(ctx)` plus the permission check; an undeclared requirement is denied (403); `Err(ForbiddenError)` when lacking |
+| `AuthorizationPolicy`           | `roleHasPermissions(role, required)` and `effectivePermissions(role)`, composed by `createSharedPolicies()` |
 
-- Every command/query definition declares its access with `{ permissions: { … } }` or `{ public: true }`; an empty
-  `permissions` object means "any signed-in role". The mediator's authorization middleware enforces it in the
-  application layer before the handler runs. Missing declarations are denied by default, never treated as signed-in only.
-  Public use cases: `auth.signUp`, `auth.signIn`.
+- Every `createCommand` / `createQuery` declares its access with `{ permissions: { … } }` or `{ public: true }`; an empty
+  `permissions` object means "any signed-in role". `withAuth` enforces it in the application layer before input parsing
+  or handler execution and returns `Err(UnauthorizedError | ForbiddenError)`.
+  Public use cases: `auth.sign-up`, `auth.sign-in`.
 - RPC procedures only decide whether a caller must be signed in (`public: true` opts out). They do not check
   permissions, so REST routes, the CLI and other entry points hitting the same use case get the same rule.
 - Every listed permission is required. Unknown roles have no permissions.

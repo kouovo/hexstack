@@ -3,26 +3,26 @@ import { decodeCursor } from "@app/common/pagination";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 
 import { USER_TABLE } from "./identity.database";
-import { KyselyUserReader } from "./user.reader";
+import { createKyselyUserReader } from "./user.reader";
 
-let db: TestDatabase;
-let reader: KyselyUserReader;
+let testDb: TestDatabase;
+let reader: ReturnType<typeof createKyselyUserReader>;
 
 beforeAll(async () => {
-  db = await createTestDatabase();
-  reader = new KyselyUserReader(db.transactions);
+  testDb = await createTestDatabase();
+  reader = createKyselyUserReader(testDb.db);
 }, 30_000);
 beforeEach(async () => {
-  await db.pglite.exec(`DELETE FROM ${USER_TABLE};`);
+  await testDb.pglite.exec(`DELETE FROM ${USER_TABLE};`);
 });
 afterAll(async () => {
-  await db?.close();
+  await testDb?.close();
 });
 
 const at = (second: number) => new Date(Date.UTC(2024, 0, 1, 0, 0, second));
 
 async function insertUser(id: string, email: string, role: string, createdAt: Date) {
-  await db.queryBuilder
+  await testDb.db
     .insertInto(USER_TABLE)
     .values({
       id,

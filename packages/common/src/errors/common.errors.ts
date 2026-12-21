@@ -1,5 +1,16 @@
 import { TaggedError } from "better-result";
 
+/** Malformed client input rejected at a use-case or transport boundary. */
+export class InvalidInputError extends TaggedError("InvalidInputError")<{
+  message: string;
+}> {
+  readonly kind = "invalid-input";
+  readonly retryable = false;
+  constructor(message = "Invalid input") {
+    super({ message });
+  }
+}
+
 /** A required identifier or label was empty. */
 export class IdentifierRequiredError extends TaggedError("IdentifierRequiredError")<{
   label: string;
@@ -119,6 +130,7 @@ export class TooManyRequestsError extends TaggedError("TooManyRequestsError")<{ 
 }
 
 export type CommonError =
+  | InvalidInputError
   | IdentifierRequiredError
   | StateTransitionNotAllowedError
   | ConflictError

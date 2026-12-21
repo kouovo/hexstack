@@ -1,25 +1,23 @@
 import type { AnyEventDefinition, EventPayload } from "@millstream/cqrs";
 
 export interface EventMeta {
-  /** Fixed when the aggregate recorded it, the same on every transport: use it for idempotency. */
+  /** Fixed when the domain created the event, the same on every transport: use it for idempotency. */
   readonly id: string;
   readonly correlationId?: string;
 }
 
-export interface EventHandler<TPayload> {
-  handle(event: TPayload, meta: EventMeta): Promise<void> | void;
-}
+export type EventHandler<TPayload> = (event: TPayload, meta: EventMeta) => Promise<void> | void;
 
 export interface EventSubscription<E extends AnyEventDefinition = AnyEventDefinition> {
   readonly event: E;
   readonly name: string;
-  readonly handler: new (...args: any[]) => EventHandler<EventPayload<E>>;
+  readonly handler: EventHandler<EventPayload<E>>;
 }
 
 export function subscribe<E extends AnyEventDefinition>(
   event: E,
   name: string,
-  handler: new (...args: any[]) => EventHandler<EventPayload<E>>,
+  handler: EventHandler<EventPayload<E>>,
 ): EventSubscription<E> {
   return { event, name, handler };
 }
