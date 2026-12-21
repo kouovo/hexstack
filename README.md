@@ -44,10 +44,10 @@ pending migrations, then runs the API and the web app. If infrastructure or migr
 | API     | http://localhost:3001 (`/health`, `/rpc/*`, REST example `GET /todos`) |
 | Web     | http://localhost:3000                                                 |
 
-New accounts are **members**. Promote the first administrator from an operator shell:
+New accounts are **members**. Promote the first administrator from an operator shell (replace `<email>` with the account's address):
 
 ```sh
-pnpm cli user role you@example.com admin
+pnpm cli user role <email> admin
 ```
 
 There are no seed accounts, first-user promotion or public admin bootstrap endpoints. `Ctrl+C` stops the servers;
