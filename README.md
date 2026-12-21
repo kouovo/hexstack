@@ -5,7 +5,7 @@ values, explicit dependencies and closure factories — no DI container, no medi
 Domain-Driven Design, hexagonal architecture (ports and adapters), CQRS use cases, a transactional outbox, and cookie
 sessions with RBAC.
 
-Postgres holds application data and the outbox; Redis carries BullMQ jobs and login/sign-up rate limiting.
+Postgres holds application data and the outbox; Redis carries BullMQ jobs.
 The repository is organized as one package per bounded context, each split into `domain`, `app`, `adapters`, and `ports`,
 plus a `common` package for shared infrastructure. It ships two contexts: **todo**, a small worked example, and **identity**
 (accounts, sessions, roles), which most applications reuse as is.
@@ -124,7 +124,7 @@ See [docs/architecture.md](docs/architecture.md) for the full description.
 
 The template keeps one default path so a new project starts with a small surface:
 
-- Postgres stores application data, migrations and the outbox; Redis carries BullMQ jobs and login/sign-up rate-limit buckets.
+- Postgres stores application data, migrations and the outbox; Redis carries BullMQ jobs.
 - Contexts ship with Plain TS FP DDD layering, explicit `CallContext` and `TxToken`, CQRS use-case functions, a transactional outbox, cookie sessions, RBAC and public error projections.
 - The web client uses the typed RPC client; the CLI covers migrations and role assignment.
 
@@ -141,7 +141,7 @@ as separate adapters or examples when a project needs them.
 | [Errors](docs/errors.md)                             | Error model, public projections, HTTP/RPC/BullMQ behavior                         |
 | [Persistence](docs/persistence.md)                   | Drizzle schemas, Kysely stores/readers, mappers, migrations, poolers              |
 | [API](docs/api.md)                                   | RPC and REST surface, authentication of requests, web client                      |
-| [Authentication and authorization](docs/auth.md)     | Passwords, sessions, RBAC, rate limiting, deployment rules                        |
+| [Authentication and authorization](docs/auth.md)     | Passwords, sessions, RBAC, deployment rules                                       |
 | [Infrastructure](docs/infrastructure.md)             | Queues and scheduling, logging                                                    |
 | [Configuration](docs/configuration.md)               | Environment variables; renaming the template for a new project                    |
 | [Testing](docs/testing.md)                           | Test layers, test database, CI                                                    |

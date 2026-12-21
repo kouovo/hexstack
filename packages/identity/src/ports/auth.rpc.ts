@@ -25,8 +25,7 @@ export function createAuthRouter(app: IdentityApp, options: AuthRouterOptions = 
       .meta({ public: true })
       .input(signUpInput)
       .handler(async ({ input, context }) => {
-        const clientKey = context.callContext.clientAddress ?? "unknown";
-        const result = reportRpcResult(await app.signUp(context.callContext, { ...input, clientKey }));
+        const result = reportRpcResult(await app.signUp(context.callContext, input));
         return issueSession(cookie, context.resHeaders, result);
       }),
 

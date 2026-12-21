@@ -1,7 +1,7 @@
 import type { AuthorizationPolicy } from "@app/common/auth";
 import { createCommand, createQuery, type AnyUseCase, type RunInTx } from "@app/common/cqrs";
 
-import type { PasswordHasher, RateLimiter, SessionStore, UserReader, UserStore } from "./ports";
+import type { PasswordHasher, SessionStore, UserReader, UserStore } from "./ports";
 import { createSessionService } from "./session.service";
 import {
   assignRoleSchema,
@@ -25,7 +25,6 @@ export type IdentityAppDeps = {
   readonly userReader: UserReader;
   readonly sessionStore: SessionStore;
   readonly hasher: PasswordHasher;
-  readonly rateLimiter: RateLimiter;
   readonly runInTx: RunInTx;
   readonly authPolicy: AuthorizationPolicy;
   readonly now?: () => Date;
@@ -49,7 +48,6 @@ export function createIdentityApp(deps: IdentityAppDeps) {
       makeSignUp({
         userStore: deps.userStore,
         hasher: deps.hasher,
-        rateLimiter: deps.rateLimiter,
         sessions,
         runInTx: deps.runInTx,
         now,
@@ -65,7 +63,6 @@ export function createIdentityApp(deps: IdentityAppDeps) {
       makeSignIn({
         userStore: deps.userStore,
         hasher: deps.hasher,
-        rateLimiter: deps.rateLimiter,
         sessions,
       })(input),
   });

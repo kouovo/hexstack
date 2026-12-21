@@ -9,7 +9,6 @@ this template's own.
 - [Passwords](#passwords)
 - [Sessions](#sessions)
 - [Authorization](#authorization)
-- [Rate limiting](#rate-limiting)
 - [Deployment requirements](#deployment-requirements)
 - [Not included](#not-included)
 
@@ -97,19 +96,6 @@ Checking is context-independent ([`@app/common/auth`](../packages/common/src/aut
   repositories that need them.
 - Role changes are logged by a best-effort in-process handler. That is not a durable security audit trail.
 
-## Rate limiting
-
-[Redis token buckets](../packages/identity/src/adapters/redis-rate-limiter.ts), atomic across replicas:
-
-| Policy  | Key                         | Capacity | Refill           |
-| ------- | --------------------------- | -------- | ---------------- |
-| Sign-in | Normalized email            | 5        | 1 token / minute |
-| Sign-up | Socket client address       | 10       | 1 token / minute |
-
-Limited requests get 429 `RateLimitedError` with `metadata.retryAfterSeconds`. If Redis is unavailable, sign-in and
-sign-up fail closed (503 `RateLimiterUnavailableError`). There is no permanent lockout. These buckets are not a
-denial-of-service defense; add an edge limit.
-
 ## Deployment requirements
 
 - Serve over HTTPS with `SESSION_COOKIE_SECURE=true` (the code default). `.env.example` sets `false` for plain-HTTP
@@ -120,9 +106,8 @@ denial-of-service defense; add an edge limit.
 - Unsafe requests must pass the [CSRF check](../apps/api/src/middlewares/csrf.ts): `Sec-Fetch-Site: same-origin`, or an
   `Origin` equal to the API origin or a trusted origin. Requests without either signal (non-browser clients) are allowed.
   Business mutations are never GET.
-- Behind a reverse proxy the socket address is the proxy's, so every user shares one sign-up bucket. Derive the client
-  address from the proxy's trusted header in [request-context.ts](../apps/api/src/middlewares/request-context.ts);
-  never trust `X-Forwarded-For` from the internet.
+- Add edge or application rate limiting (for example reverse-proxy limits) before exposing sign-in/sign-up to the
+  public internet.
 - `HttpOnly` keeps scripts from reading the cookie, not from using it. Review CSP and dependencies for XSS.
 
 ## Not included

@@ -114,8 +114,8 @@ Composed by [`createIdentityApp`](../packages/identity/src/app/create-identity-a
 | Inbound  | [ports/jobs.ts](../packages/identity/src/ports/jobs.ts)                            | `scheduleSessionCleanup()`: hourly BullMQ repeatable job      |
 | Inbound  | [ports/events.ts](../packages/identity/src/ports/events.ts)                        | `createIdentitySubscriptions`                                 |
 | Inbound  | [ports/public-errors.ts](../packages/identity/src/ports/public-errors.ts)          | `IDENTITY_PUBLIC_ERRORS`                                      |
-| Outbound | [app/ports.ts](../packages/identity/src/app/ports.ts)                              | `UserStore`, `UserReader`, `SessionStore`, `PasswordHasher`, `RateLimiter` |
-| Adapter  | [adapters/](../packages/identity/src/adapters)                                     | Kysely & in-memory stores/readers, `createArgon2PasswordHasher`, `createRedisRateLimiter`, Drizzle tables |
+| Outbound | [app/ports.ts](../packages/identity/src/app/ports.ts)                              | `UserStore`, `UserReader`, `SessionStore`, `PasswordHasher` |
+| Adapter  | [adapters/](../packages/identity/src/adapters)                                     | Kysely & in-memory stores/readers, `createArgon2PasswordHasher`, Drizzle tables |
 
 ## Adding a bounded context
 

@@ -8,50 +8,48 @@ type LoadedRuntime = {
   close(): Promise<void>;
 };
 
-/** Lazy composition root for the CLI: wires only what CLI commands need, receiving parsed config slices. */
+/** Lazy composition root for the CLI: Postgres-only, with no Redis, BullMQ, or todo adapters. */
 export function createCliServices(config: AppConfig): CliServices {
   let runtime: Promise<LoadedRuntime> | undefined;
 
   const load = (): Promise<LoadedRuntime> => {
     runtime ??= (async () => {
-      const [{ createInfrastructure, createSharedPolicies }, { createDbTxRunner }, { createEventRuntime, withDomainEvents }, identityPkg] =
-        await Promise.all([
-          import("@app/common/bootstrap"),
-          import("@app/common/db"),
-          import("@app/common/events"),
-          import("@app/identity"),
-        ]);
+      const [
+        { createPostgresDatabase, createSharedPolicies },
+        { createDbTxRunner },
+        { createEventRuntime, withDomainEvents },
+        identityPkg,
+      ] = await Promise.all([
+        import("@app/common/bootstrap"),
+        import("@app/common/db"),
+        import("@app/common/events"),
+        import("@app/identity"),
+      ]);
 
-      const infra = createInfrastructure({
-        db: config.db,
-        redis: config.redis,
-        enableWorkers: false,
-      });
+      const postgres = createPostgresDatabase(config.db);
       const { authPolicy } = createSharedPolicies({
         permissions: [identityPkg.identityPermissionDeclaration],
         publicErrors: [identityPkg.IDENTITY_PUBLIC_ERRORS],
       });
 
-      const userStore = identityPkg.createKyselyUserStore(infra.db);
-      const userReader = identityPkg.createKyselyUserReader(infra.db);
-      const sessionStore = identityPkg.createKyselySessionStore(infra.db);
+      const userStore = identityPkg.createKyselyUserStore(postgres.db);
+      const userReader = identityPkg.createKyselyUserReader(postgres.db);
+      const sessionStore = identityPkg.createKyselySessionStore(postgres.db);
       const hasher = identityPkg.createArgon2PasswordHasher();
-      const rateLimiter = identityPkg.createRedisRateLimiter(infra.redis);
 
       const events = createEventRuntime({
-        db: infra.db,
+        db: postgres.db,
         domainSubscriptions: identityPkg.createIdentityDomainSubscriptions(),
         integrationSubscriptions: [],
         enableWorkers: false,
       });
-      const runInTx = withDomainEvents(createDbTxRunner(infra.db), events);
+      const runInTx = withDomainEvents(createDbTxRunner(postgres.db), events);
 
       const identity = identityPkg.createIdentityApp({
         userStore,
         userReader,
         sessionStore,
         hasher,
-        rateLimiter,
         runInTx,
         authPolicy,
       });
@@ -60,7 +58,7 @@ export function createCliServices(config: AppConfig): CliServices {
         identity,
         async close() {
           await events.close();
-          await infra.close();
+          await postgres.close();
         },
       };
     })();

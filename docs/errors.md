@@ -72,7 +72,6 @@ make a decision; `throw` is reserved for defects, invalid configuration and unkn
 | Commands and queries                 | `Result<DTO, ErrorUnion>`; definitions declare the full type with `.returns<Result<…>>()`       |
 | Transactions                         | `ApplicationTransactionPort.run` takes `() => Promise<Result<T, E>>` and returns the same Result |
 | Repositories                         | Only known recoverable outcomes are `Err` (e.g. `insert` → `Err(EmailAlreadyRegisteredError)`); driver crashes still throw |
-| Rate limiter                         | `Result<boolean, RateLimiterUnavailableError>`; `Ok(false)` means bucket empty                  |
 | Authorization                        | `currentPrincipal()` / `authorize()` return `Result<RequestPrincipal, AuthorizationError>`; an undeclared requirement is denied |
 | Background jobs                      | `JobHandler` returns `Result<void, DomainError>`                                                |
 

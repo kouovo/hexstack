@@ -34,12 +34,12 @@ and Next.js transpiles `@app/common` and `@app/api-contract` for the web app.
 | ----------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
 | `domain/`   | Immutable domain types (discriminated unions), branded parsers, pure transition functions, domain events, domain errors, permission declarations | I/O, framework code, mutable state |
 | `app/`      | Outbound port interfaces (`ports.ts`), use-case factories (`use-cases.ts`), `create<Context>App()`, event handler factories, DTOs, pure mappers | Concrete clients (SQL, Redis, HTTP), transport types |
-| `adapters/` | Kysely and in-memory store/reader factories, Drizzle schema, Argon2 hasher, Redis rate limiter             | Business rules                                       |
+| `adapters/` | Kysely and in-memory store/reader factories, Drizzle schema, Argon2 hasher                                 | Business rules                                       |
 | `ports/`    | Inbound adapter factories: oRPC routers, Hono handlers/middlewares, event subscriptions, scheduled jobs, public error maps | Business rules, SQL                                  |
 
 The naming follows Wild Workouts: **ports** are the ways into a context (what calls it), **adapters** are the ways
 out (what it calls). All outbound port interfaces (`TodoStore`, `TodoReader`, `UserStore`, `UserReader`, `SessionStore`,
-`PasswordHasher`, `RateLimiter`) live in `app/ports.ts`; their concrete and in-memory factory implementations live in
+`PasswordHasher`) live in `app/ports.ts`; their concrete and in-memory factory implementations live in
 `adapters/`.
 
 Each context exports a `create<Context>App(deps)` factory ([todo](../packages/todo/src/app/create-todo-app.ts),

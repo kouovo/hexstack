@@ -96,12 +96,11 @@ test("a racing duplicate inside the sign-up transaction rolls back the account a
     userReader,
     sessionStore,
     hasher: { hash: async () => asPasswordHash("$stub"), verify: async () => false },
-    rateLimiter: { consume: async () => Result.ok(true) },
     runInTx: testDb.runInTx,
     authPolicy,
   });
 
-  const result = await app.signUp(anonCtx, { email: "ada@example.com", password: "correct horse", clientKey: "test" });
+  const result = await app.signUp(anonCtx, { email: "ada@example.com", password: "correct horse" });
   expect(result).toMatchObject({
     status: "error",
     error: { _tag: "EmailAlreadyRegisteredError", detectedBy: "unique-constraint" },
@@ -172,14 +171,11 @@ test("sign-up rolls back the account when creating its session fails", async () 
     userReader,
     sessionStore: failingSessions,
     hasher: { hash: async () => asPasswordHash("$stub"), verify: async () => false },
-    rateLimiter: { consume: async () => Result.ok(true) },
     runInTx: testDb.runInTx,
     authPolicy,
   });
 
-  await expect(app.signUp(anonCtx, { email: "ada@example.com", password: "correct horse", clientKey: "test" })).rejects.toThrow(
-    "session insert failed",
-  );
+  await expect(app.signUp(anonCtx, { email: "ada@example.com", password: "correct horse" })).rejects.toThrow("session insert failed");
   expect(await testDb.db.selectFrom(USER_TABLE).selectAll().execute()).toEqual([]);
   expect(await testDb.db.selectFrom(SESSION_TABLE).selectAll().execute()).toEqual([]);
 });

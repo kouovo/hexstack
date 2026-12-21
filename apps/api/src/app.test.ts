@@ -9,16 +9,13 @@ import {
   createMemoryUserStore,
   IDENTITY_PUBLIC_ERRORS,
   identityPermissionDeclaration,
-  RateLimiterUnavailableError,
   revealPassword,
   revealPasswordHash,
   type Password,
   type PasswordHash,
-  type RateLimiter,
 } from "@app/identity";
 import { createMemoryTodoReader, createMemoryTodoStore, createTodoApp, TODO_PUBLIC_ERRORS, todoPermissionDeclaration } from "@app/todo";
-import { Result } from "better-result";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 
 import { createApp } from "./app";
 
@@ -32,7 +29,6 @@ const todoReader = createMemoryTodoReader(() => todoStore.rows.values());
 const userStore = createMemoryUserStore();
 const userReader = createMemoryUserReader(() => userStore.rows.values());
 const sessionStore = createMemorySessionStore();
-const consume = vi.fn<RateLimiter["consume"]>(async () => Result.ok(true));
 const runInTx = createFakeTxRunner();
 
 const todo = createTodoApp({ todoStore, todoReader, runInTx, authPolicy });
@@ -44,7 +40,6 @@ const identity = createIdentityApp({
     hash: async (password: Password) => asPasswordHash(`$fake$${revealPassword(password)}`),
     verify: async (hash: PasswordHash, candidate: string) => revealPasswordHash(hash) === `$fake$${candidate}`,
   },
-  rateLimiter: { consume },
   runInTx,
   authPolicy,
 });
@@ -53,7 +48,6 @@ beforeEach(() => {
   todoStore.rows.clear();
   userStore.rows.clear();
   sessionStore.rows.clear();
-  consume.mockReset().mockResolvedValue(Result.ok(true));
 });
 
 const WEB_ORIGIN = "http://localhost:3000";
@@ -144,7 +138,7 @@ describe("cookie sessions", () => {
     expect(await (await app.request("/rpc/auth/me")).json()).toEqual({ json: null });
   });
 
-  test("sign-in issues fresh sessions; duplicate email, bad password and rate limits map correctly", async () => {
+  test("sign-in issues fresh sessions; duplicate email and bad password map correctly", async () => {
     const first = await signUp();
     expect((await post("/rpc/auth/signUp", ada)).status).toBe(409);
     expect((await post("/rpc/auth/signIn", { ...ada, password: "wrong" })).status).toBe(401);
@@ -152,9 +146,6 @@ describe("cookie sessions", () => {
     expect(res.status).toBe(200);
     expect(cookieFrom(res)).not.toBe(first);
     expectNoSecrets(await res.json());
-    consume.mockResolvedValue(Result.ok(false));
-    expect((await post("/rpc/auth/signIn", ada)).status).toBe(429);
-    expect((await post("/rpc/auth/signUp", { ...ada, email: "other@example.com" })).status).toBe(429);
   });
 
   test("auth failures have tag-only data and user-facing messages", async () => {
@@ -165,19 +156,6 @@ describe("cookie sessions", () => {
     expect([unknown.status, (await rpcErrorBody(unknown)).data._tag]).toEqual([404, "AccountNotFoundError"]);
     const wrong = await post("/rpc/auth/signIn", { ...ada, password: "wrong" });
     expect(await rpcErrorBody(wrong)).toMatchObject({ message: "Incorrect password.", data: { _tag: "IncorrectPasswordError" } });
-  });
-
-  test("a rate-limiter outage is 503 (was a 500 leaking the Redis error) and never issues a session", async () => {
-    await signUp();
-    consume.mockResolvedValue(
-      Result.err(new RateLimiterUnavailableError({ policy: "sign-in", cause: new Error("connect ECONNREFUSED 10.0.0.5:6379") })),
-    );
-    const res = await post("/rpc/auth/signIn", ada);
-    expect(res.status).toBe(503);
-    expect(res.headers.get("set-cookie")).toBeNull();
-    const text = await res.text();
-    expect(text).toContain("RateLimiterUnavailableError");
-    expect(text).not.toMatch(/ECONNREFUSED|10\.0\.0\.5|Redis/);
   });
 
   test("invalid or expired cookies are cleared and never authenticate", async () => {

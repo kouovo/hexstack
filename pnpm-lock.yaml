@@ -293,12 +293,6 @@ importers:
       '@app/typescript-config':
         specifier: workspace:*
         version: link:../typescript-config
-      '@millstream/core':
-        specifier: ^0.5.0
-        version: 0.5.0
-      '@millstream/forwarder':
-        specifier: ^0.5.0
-        version: 0.5.0
       '@types/node':
         specifier: ^24.10.0
         version: 24.19.2

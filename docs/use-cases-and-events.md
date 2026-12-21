@@ -40,7 +40,7 @@ Write use cases follow **Read → Decide → Do**:
 3. **Do (Action):** persist the next state with the same `tx`, project any cross-boundary integration events, and return
    `Result.ok({ value: next, domainEvents, integrationEvents })`.
 
-Work that must not run inside a transaction goes before `runInTx` (for example, `makeSignUp` rate-limits and hashes the
+Work that must not run inside a transaction goes before `runInTx` (for example, `makeSignUp` hashes the
 password first, then inserts the user and initial session atomically inside `runInTx`).
 
 ## Domain events vs Integration events

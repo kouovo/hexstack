@@ -23,7 +23,7 @@ repository root.
 | `POSTGRES_PREPARE`              | `true`         | Named prepared statements; `false` behind poolers that cannot track them                   |
 | `DB_STATEMENT_TIMEOUT_MS`       | `0`            | `statement_timeout` for application transactions; `0` disables                             |
 | `DB_HEAVY_STATEMENT_TIMEOUT_MS` | `120000`       | `statement_timeout` for transactions run with `heavy: true`                                 |
-| `REDIS_URL`                     | —              | Redis for rate limiting and BullMQ                                                          |
+| `REDIS_URL`                     | —              | Redis for BullMQ workers (API only; CLI is Postgres-only)                                   |
 | `CORS_ORIGINS`                  | empty          | Comma-separated exact browser origins trusted by CORS and CSRF                              |
 | `SESSION_COOKIE_SECURE`         | `true`         | `false` only for plain-HTTP local development                                               |
 | `OUTBOX_POLL_INTERVAL_MS`       | `1000`         | Relay poll interval when the outbox is empty                                                |

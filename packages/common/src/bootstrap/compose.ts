@@ -38,22 +38,38 @@ export interface Infrastructure {
   close(): Promise<void>;
 }
 
-/** Explicit shared infrastructure resources with deterministic teardown via `close()`. */
-export function createInfrastructure({ db: dbConfig, redis: redisConfig, enableWorkers = true }: InfrastructureOptions): Infrastructure {
+export interface DatabaseOnly {
+  readonly db: SqlQueryBuilder;
+  close(): Promise<void>;
+}
+
+/** Minimal Postgres-only infrastructure for processes without Redis/BullMQ workers (e.g. CLI). */
+export function createPostgresDatabase(dbConfig: Pick<DatabaseConfig, "url" | "prepare">): DatabaseOnly {
   const sql = createPostgresClient(resolvePostgresUrl(dbConfig), { prepare: dbConfig.prepare });
   const db = createKyselyQueryBuilder(new PostgresJSDialect({ postgres: sql }));
+  return {
+    db,
+    async close() {
+      await db.destroy();
+    },
+  };
+}
+
+/** Explicit shared infrastructure resources with deterministic teardown via `close()`. */
+export function createInfrastructure({ db: dbConfig, redis: redisConfig, enableWorkers = true }: InfrastructureOptions): Infrastructure {
+  const postgres = createPostgresDatabase(dbConfig);
   const redisOptions = parseRedisUrl(resolveRedisUrl(redisConfig));
   const redis = createRedisClient(redisOptions);
   const queue = createBullMQJobDispatcher(redisOptions, { workersEnabled: enableWorkers });
 
   return {
-    db,
+    db: postgres.db,
     redis,
     queue,
     async close() {
       await queue.close();
       await redis.quit().catch(() => undefined);
-      await db.destroy();
+      await postgres.close();
     },
   };
 }

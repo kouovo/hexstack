@@ -4,7 +4,7 @@ import type { RedisConfig } from "../env";
 
 export function resolveRedisUrl(config: Pick<RedisConfig, "url">): string {
   if (!config.url) {
-    throw new Error("REDIS_URL is not set. It is required for the BullMQ queue, the outbox relay schedule and rate limiting.");
+    throw new Error("REDIS_URL is not set. It is required for the BullMQ queue and background workers.");
   }
   return config.url;
 }

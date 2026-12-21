@@ -5,18 +5,6 @@ import type { UserError, UserValidationError } from "../domain/user/user.errors"
 
 /** Public projection of auth failures; user-facing messages never echo internal detail. */
 export const AUTH_PUBLIC_ERRORS = {
-  RateLimitedError: (error) => ({
-    _tag: error._tag,
-    message:
-      error.policy === "sign-in"
-        ? "Too many sign-in attempts. Wait a minute and try again."
-        : "Too many sign-up attempts from this network. Wait a minute and try again.",
-    metadata: { retryAfterSeconds: error.retryAfterSeconds },
-  }),
-  RateLimiterUnavailableError: (error) => ({
-    _tag: error._tag,
-    message: "Signing in is temporarily unavailable. Please try again in a moment.",
-  }),
   AccountNotFoundError: (error) => ({
     _tag: error._tag,
     message: "No account uses this email. Check the address or create an account.",

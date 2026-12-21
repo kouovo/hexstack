@@ -8,7 +8,6 @@ import { Result } from "better-result";
 import {
   AccountNotFoundError,
   IncorrectPasswordError,
-  RateLimitedError,
   SessionUserMissingError,
   type SignInError,
   type SignUpError,
@@ -20,15 +19,7 @@ import { asUserEmail, userEmailSchema } from "../domain/user/user-email";
 import { asUserId, userIdSchema } from "../domain/user/user-id";
 import { EmailAlreadyRegisteredError } from "../domain/user/user.errors";
 import type { AuthResult, CurrentUserDTO } from "./auth.dto";
-import {
-  retryAfterSeconds,
-  SIGN_IN_RATE_LIMIT,
-  SIGN_UP_RATE_LIMIT,
-  type PasswordHasher,
-  type RateLimiter,
-  type UserReader,
-  type UserStore,
-} from "./ports";
+import type { PasswordHasher, UserReader, UserStore } from "./ports";
 import type { SessionService, StartedSession } from "./session.service";
 import type { UserDTO, UserPage } from "./user.dto";
 import { toUserDTO } from "./user.mapper";
@@ -40,16 +31,10 @@ export const signUpInput = z.object({
   password: passwordSchema,
 });
 
-export const signUpSchema = signUpInput
-  .extend({
-    /** Rate-limit key for an anonymous caller (client address). Filled in by the transport, never by the client. */
-    clientKey: z.string().min(1),
-  })
-  .transform((input) => ({
-    email: asUserEmail(input.email),
-    password: asPassword(input.password),
-    clientKey: input.clientKey,
-  }));
+export const signUpSchema = signUpInput.transform((input) => ({
+  email: asUserEmail(input.email),
+  password: asPassword(input.password),
+}));
 
 export const signInInput = z.object({
   email: userEmailSchema,
@@ -119,19 +104,11 @@ export const listUsersSchema = listUsersInput.transform((input, ctx) => {
 export function makeSignUp(deps: {
   readonly userStore: UserStore;
   readonly hasher: PasswordHasher;
-  readonly rateLimiter: RateLimiter;
   readonly sessions: SessionService;
   readonly runInTx: RunInTx;
   readonly now: () => Date;
 }) {
   return async (input: z.output<typeof signUpSchema>): Promise<Result<AuthResult, SignUpError>> => {
-    // Rate limit before any hashing: hashing is the expensive, abusable part.
-    const allowed = await deps.rateLimiter.consume(SIGN_UP_RATE_LIMIT, input.clientKey);
-    if (Result.isError(allowed)) return Result.err(allowed.error);
-    if (!allowed.value) {
-      return Result.err(new RateLimitedError({ policy: "sign-up", retryAfterSeconds: retryAfterSeconds(SIGN_UP_RATE_LIMIT) }));
-    }
-
     // Explicit message (no enumeration hiding): the unique index still guards the race below.
     if (await deps.userStore.findByEmail(input.email)) {
       return Result.err(new EmailAlreadyRegisteredError({ detectedBy: "lookup" }));
@@ -155,20 +132,8 @@ export function makeSignUp(deps: {
   };
 }
 
-export function makeSignIn(deps: {
-  readonly userStore: UserStore;
-  readonly hasher: PasswordHasher;
-  readonly rateLimiter: RateLimiter;
-  readonly sessions: SessionService;
-}) {
+export function makeSignIn(deps: { readonly userStore: UserStore; readonly hasher: PasswordHasher; readonly sessions: SessionService }) {
   return async (input: z.output<typeof signInSchema>): Promise<Result<AuthResult, SignInError>> => {
-    // Per-account bucket (keyed by email, whether or not it exists). No lockout, no IP blocking.
-    const allowed = await deps.rateLimiter.consume(SIGN_IN_RATE_LIMIT, input.email);
-    if (Result.isError(allowed)) return Result.err(allowed.error);
-    if (!allowed.value) {
-      return Result.err(new RateLimitedError({ policy: "sign-in", retryAfterSeconds: retryAfterSeconds(SIGN_IN_RATE_LIMIT) }));
-    }
-
     const user = await deps.userStore.findByEmail(input.email);
     if (!user) return Result.err(new AccountNotFoundError());
     if (!(await deps.hasher.verify(user.passwordHash, input.password))) {

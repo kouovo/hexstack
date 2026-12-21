@@ -16,7 +16,6 @@ import {
 } from "@app/identity";
 import { createMemoryTodoReader, createMemoryTodoStore, createTodoApp, TODO_PUBLIC_ERRORS, todoPermissionDeclaration } from "@app/todo";
 import { createRouterClient } from "@orpc/server";
-import { Result } from "better-result";
 import { describe, expect, test, vi } from "vitest";
 
 import { createAppRouter } from "./router";
@@ -39,7 +38,6 @@ function setup() {
     userReader,
     sessionStore,
     hasher: { hash: async () => asPasswordHash("$stub"), verify: async () => true },
-    rateLimiter: { consume: async () => Result.ok(true) },
     runInTx,
     authPolicy,
   });

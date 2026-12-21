@@ -1,5 +1,4 @@
 export * from "./adapters/argon2-password-hasher";
-export * from "./adapters/redis-rate-limiter";
 export * from "./adapters/session.store";
 export * from "./adapters/user.reader";
 export * from "./adapters/user.store";

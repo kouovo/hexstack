@@ -8,13 +8,12 @@ import { describe, expect, test, vi } from "vitest";
 import { createMemorySessionStore } from "../adapters/session.store";
 import { createMemoryUserReader } from "../adapters/user.reader";
 import { createMemoryUserStore } from "../adapters/user.store";
-import { RateLimiterUnavailableError } from "../domain/auth.errors";
 import { identityPermissionDeclaration } from "../domain/rbac/permissions";
 import { revealPassword, type Password } from "../domain/user/password";
 import { asPasswordHash, revealPasswordHash, type PasswordHash } from "../domain/user/password-hash";
 import { asUserId } from "../domain/user/user-id";
 import { createIdentityApp } from "./create-identity-app";
-import type { PasswordHasher, RateLimiter } from "./ports";
+import type { PasswordHasher } from "./ports";
 
 const ok = <T, E>(result: Result<T, E>): T => {
   if (Result.isError(result)) throw result.error;
@@ -48,21 +47,19 @@ function setup() {
   const userStore = createMemoryUserStore();
   const userReader = createMemoryUserReader(() => userStore.rows.values());
   const sessionStore = createMemorySessionStore();
-  const limiter = { consume: vi.fn<RateLimiter["consume"]>(async () => Result.ok(true)) };
   const runInTx = createFakeTxRunner({ log: order, appendOutbox: outbox });
   const app = createIdentityApp({
     userStore,
     userReader,
     sessionStore,
     hasher: fakeHasher,
-    rateLimiter: limiter,
     runInTx,
     authPolicy,
   });
-  return { userStore, sessionStore, order, outbox, limiter, app };
+  return { userStore, sessionStore, order, outbox, app };
 }
 
-const ada = { email: "Ada@Example.com", password: "correct horse", clientKey: "127.0.0.1" };
+const ada = { email: "Ada@Example.com", password: "correct horse" };
 
 describe("sign-up / sign-in", () => {
   test("sign-up creates a member with a hashed password and a working session", async () => {
@@ -132,41 +129,6 @@ describe("sign-up / sign-in", () => {
       userId: up.user.id,
     });
     expect(s.sessionStore.rows.size).toBe(1);
-  });
-
-  test("rate limit is checked before hashing; buckets are per account for sign-in, per client for sign-up", async () => {
-    const s = setup();
-    ok(await s.app.signUp(anonCtx, ada));
-    expect(s.limiter.consume).toHaveBeenLastCalledWith(expect.objectContaining({ name: "sign-up" }), "127.0.0.1");
-    s.limiter.consume.mockResolvedValueOnce(Result.ok(false));
-    vi.mocked(fakeHasher.verify).mockClear();
-    expect(errOf(await s.app.signIn(anonCtx, ada))).toMatchObject({
-      _tag: "RateLimitedError",
-      policy: "sign-in",
-      retryAfterSeconds: 60,
-    });
-    expect(fakeHasher.verify).not.toHaveBeenCalled();
-    expect(s.limiter.consume).toHaveBeenLastCalledWith(expect.objectContaining({ name: "sign-in" }), "ada@example.com");
-    s.limiter.consume.mockResolvedValueOnce(Result.ok(false));
-    vi.mocked(fakeHasher.hash).mockClear();
-    expect(errOf(await s.app.signUp(anonCtx, { ...ada, email: "other@example.com" }))).toMatchObject({
-      _tag: "RateLimitedError",
-      policy: "sign-up",
-    });
-    expect(fakeHasher.hash).not.toHaveBeenCalled();
-  });
-
-  test("an unavailable rate limiter fails closed for both commands, before any hashing", async () => {
-    const s = setup();
-    ok(await s.app.signUp(anonCtx, ada));
-    const unavailable = new RateLimiterUnavailableError({ policy: "sign-in", cause: new Error("ECONNREFUSED") });
-    s.limiter.consume.mockResolvedValue(Result.err(unavailable));
-    vi.mocked(fakeHasher.verify).mockClear();
-    vi.mocked(fakeHasher.hash).mockClear();
-    expect(errOf(await s.app.signIn(anonCtx, ada))).toBe(unavailable);
-    expect(errOf(await s.app.signUp(anonCtx, { ...ada, email: "other@example.com" }))).toBe(unavailable);
-    expect(fakeHasher.verify).not.toHaveBeenCalled();
-    expect(fakeHasher.hash).not.toHaveBeenCalled();
   });
 
   test("infrastructure failures still throw unchanged", async () => {

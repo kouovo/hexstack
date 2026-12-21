@@ -10,7 +10,6 @@ import {
   createKyselySessionStore,
   createKyselyUserReader,
   createKyselyUserStore,
-  createRedisRateLimiter,
   IDENTITY_PUBLIC_ERRORS,
   identityPermissionDeclaration,
 } from "@app/identity";
@@ -47,7 +46,6 @@ export function createApiRuntime(config: AppConfig) {
   const userReader = createKyselyUserReader(infra.db);
   const sessionStore = createKyselySessionStore(infra.db);
   const hasher = createArgon2PasswordHasher();
-  const rateLimiter = createRedisRateLimiter(infra.redis);
 
   // Domain events (in-process) + Integration events (SQL outbox -> relay -> BullMQ)
   const events = createEventRuntime({
@@ -66,7 +64,7 @@ export function createApiRuntime(config: AppConfig) {
 
   // Application layers
   const todo = createTodoApp({ todoStore, todoReader, runInTx, authPolicy });
-  const identity = createIdentityApp({ userStore, userReader, sessionStore, hasher, rateLimiter, runInTx, authPolicy });
+  const identity = createIdentityApp({ userStore, userReader, sessionStore, hasher, runInTx, authPolicy });
 
   // HTTP surface
   const app = createApp({
