@@ -1,6 +1,6 @@
 # Architecture
 
-hexstack is a modular monolith written in **Plain TS FP**: immutable domain values, pure transition functions that
+pure is a modular monolith written in **Plain TS FP**: immutable domain values, pure transition functions that
 return `[nextState, events]` explicitly, `Result<T, E>` for expected failures, closure factories for adapters and use
 cases, and explicit composition roots — with no DI container, no mediator, and no `AsyncLocalStorage` request/transaction
 globals.

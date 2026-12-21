@@ -33,7 +33,7 @@ export interface TestDatabase {
 }
 
 async function createRealPostgresTestDatabase(adminUrl: string): Promise<TestDatabase> {
-  const dbName = `hexstack_test_${randomBytes(6).toString("hex")}`;
+  const dbName = `pure_test_${randomBytes(6).toString("hex")}`;
   const adminPg = postgres(adminUrl, { max: 1, onnotice: () => {} });
   await adminPg.unsafe(`CREATE DATABASE "${dbName}"`);
 

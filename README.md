@@ -1,4 +1,4 @@
-# hexstack
+# pure
 
 A TypeScript modular monolith template written in Plain TS FP (immutable domain data, pure functions, `Result` error
 values, explicit dependencies and closure factories — no DI container, no mediator, no `AsyncLocalStorage`):
